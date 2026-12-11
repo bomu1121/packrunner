@@ -1,0 +1,10 @@
+node_modules/
+site/
+dist/
+shots/
+.shots/
+test-results/
+logs/
+*.log
+.testrun/
+*.tsbuildinfo
