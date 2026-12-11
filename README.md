@@ -1,0 +1,99 @@
+# 打包台（packrunner.workbench）
+
+页边笔记的私有工作区插件：把两个固定项目的常用打包动作和 SSH 发布收进一个面板。
+
+## 支持的项目
+
+- `data-element-admin-web`（管理端，Vue CLI）
+  - 固定使用 **Node 16.20.2**（等价于原来的 `node16 npm run ...`，只改子进程 PATH，不动 nvm 全局版本）
+  - `build:test` → `dist/test`
+  - `build:test-193` → `dist/test`
+  - `build:prod-193` → `dist/production-193`，默认改名为 `production`
+  - `build:prod` → `dist/production`
+  - `build:prod-187` → `dist/production-187`，默认改名为 `production`
+- `data-element-computing-web`（算力端，Vite）
+  - 固定使用 **Node 22.12.0**（项目 `.nvmrc` 的版本）
+  - `build:test`、`build:test-193`、`build:prod-193`、`build:prod`、`build:prod-187`
+  - 主包输出扁平 `dist/`
+
+## 处理规则
+
+- 管理端：构建成功后，默认把选中的环境目录改名为面板里指定的名字（默认 `production` / `test`），清空 `dist` 中其他环境，再压缩成项目根目录的 `dist.zip`。ZIP 内保留 `dist/` 一层，和现有部署脚本匹配。
+- 算力端：`dist` 是扁平输出，构建工具自己覆盖；插件不再清理 `dist`，直接把 `dist/` 连同外层目录压成 `dist.zip`。
+- 需要改名的目标目录已存在时，会先移到 `%APPDATA%\com.yebian.notes\packrunner\backups\<project>\`；直接构建到同名目录（如 `build:prod` → `dist/production`）由构建工具覆盖，不再另备份。构建日志写到同目录的 `logs\`。
+- 默认开启「构建前清理上次产物」：管理端 `test-193` 直接运行项目已有的 `build:test-193:clean`（`rimraf node_modules/.cache dist/test && npm run build:test-193`），其他预设由宿主只删除本次目标环境、保留 `node_modules/.cache`（项目已按构建命令隔离 HardSource 缓存）；算力端普通预设删除 `dist`、`dist-embed`、`dist-workOrder`，193 预设额外删除 `dist-portal-auth-sdk`。这一步和「构建后只保留本次环境」是两个独立选项。
+- 切分支只在工作区没有未提交改动时允许。有改动会直接拒绝，不会自动 stash 或覆盖。
+
+## SSH 发布（0.2.0）
+
+打包完成后进入「发布」站，选择已保存的部署目标，点“部署当前包”。宿主负责全部网络与文件操作，面板不接触密码、私钥、Tauri 或任意 shell。
+
+## 界面：四站式工作流
+
+面板按真实发布顺序拆成四个站点，左侧轨道持续显示当前状态与最近结果：
+
+1. **准备**：项目、分支、打包预设、构建选项和就绪检查。
+2. **打包**：固定构建命令、当前任务、产物事实与构建警告。
+3. **发布**：`dist.zip → SSH target` 交接、目标选择、宿主 runbook、发布前检查和发布动作。
+4. **记录**：只展示当前项目真实产生的构建与部署记录，可回滚有备份的发布。
+
+打包与发布日志共用底部日志坞，可按「打包 / 发布」切换、清空和折叠；目标编辑收进右侧抽屉，保留指纹读取、DPAPI 凭据、删除和保存行为。窄屏下站点轨道转为横向四站条，日志坞默认折叠。
+
+### 样式基准
+
+界面直接沿用主平台 `plugin-sdk/workbench-base.css` 和设置页的排版层级，不再单独维护一套“工程面板”字号：
+
+- 正文 13px；阶段标题 22px / 600；卡片标题 13.5px / 600；说明 12.5px / 1.6；辅助文字 11.5px / 1.5。
+- 键值行统一 12px 无衬线、值 500 字重；等宽字体只用于分支、提交、命令、路径、指纹、日志等代码型内容。
+- 顶部栏 46px，圆角与主平台标题栏一致；卡片 8px 圆角、1px 边框、无投影；按钮 30px / 12px，字段 32px / 12.5px。
+- 颜色全部落回宿主 token：`--shell-*`、`--blue`、`--green`、`--gold`、`--red`，不另外维护近似的状态色。
+- 选中态保持中性灰，蓝色只用于焦点和语义连接；状态胶囊使用 10.5px 无衬线文字与 `tabular-nums`。
+
+发布流程：
+
+1. 只读取两个固定项目根目录的 `dist.zip`。
+2. 自动按最浅的 `index.html` 找部署根；一个 ZIP 含多个环境时，在「ZIP 内目录」填 `dist/production`，只发布该子树。
+3. 用保存的 SSH 主机指纹校验服务器，密码或私钥只在宿主内使用。
+4. SFTP 上传后，在远端计算 `sha256sum` 并与本地比对。
+5. 解压到临时目录，检查 `index.html`，把旧线上目录改名为备份，再把新内容原子换入。
+6. 可选执行远端目录内的相对 `.sh`；失败或取消会恢复旧版本。
+7. 保留最近 5 个备份，历史里可一键回滚。
+
+## 权限边界
+
+- `pack:read`：读取固定项目的分支、未提交改动、`dist` 项和 `dist.zip` 状态。
+- `pack:run`：切分支、执行清单里写死的 npm 脚本、整理 `dist` 并生成 ZIP。
+- `deploy:read`：读取部署目标与部署历史。
+- `deploy:run`：保存/删除目标、探测主机指纹、部署、取消和回滚。
+- `storage:readwrite`：记住上次选择的项目/预设和最近几次结果。
+
+插件不会接收任意目录、任意 ZIP 或任意 shell 命令；项目路径、预设脚本和发布产物都在宿主 `src-tauri/src/packrunner.rs` / `src-tauri/src/deploy.rs` 里固定。
+
+## 开发
+
+```powershell
+cd D:\Develop\packrunner
+npm install
+npm run verify
+npm run install:local
+```
+
+开发时在 `plugin/plugin.json` 的 panel 上临时加 `"devPaneUrl": "http://127.0.0.1:3946"`，安装一次后直接用宿主 debug 窗口 + Vite HMR；发布前删掉该字段。
+
+## 当前验证
+
+- `npm run verify` 通过：TypeScript 类型检查、SDK 字节校验、生产构建、清单/站点断言。
+- 当前产物：JS **78.55 kB / gzip 25.11 kB**，CSS **45.41 kB / gzip 7.87 kB**，SDK **1.2.0 / `4e20c9984765`**。
+- 工作流界面已在独立 Vite 预览中完成 1600 / 900 / 680 / 600px 与暗色截图验收；打包 → 产物 → 发布 → 记录交互链在模拟宿主上通过，打包和发布日志能分别写入底部日志坞。
+- 宿主 `packrunner` 7 个单元测试通过：改名并只保留目标环境、保留其他环境、ZIP 保留 `dist/` 外层、目录名拒绝穿越、项目 Node 版本固定、预清理只删目标环境并保留缓存、扁平布局只有 193 预设才清 `dist-portal-auth-sdk`。
+- 宿主 `deploy` 10 个单元测试通过：ZIP 路径安全、符号链接拒绝、多环境目录拒绝与显式前缀、远端目录、脚本路径、DPAPI 往返；另有 `github.com:22` 真实 SSH 握手冒烟（只读主机指纹，不认证、不上传）。
+- 宿主的 Node 版本固定与预清理逻辑已补单测；真实子进程 PATH 已验证管理端 `node16` 返回 Node 16.20.2 / npm 8.19.4，算力端 Node 22.12.0 / npm 10.9.0。
+- 宿主 `packrunner_rpc` 已完成管理端、算力端的真实 dev 只读冒烟：分支、提交、未提交改动、5 个预设和既有 `dist.zip` 都能读回；工作区有改动时切分支按钮锁定。
+
+## 诚实边界
+
+- **没有真正执行过一次打包**。验收只读回真实项目的状态，没有运行 `npm run build:*`，避免覆盖现有的 `dist` / `dist.zip`；第一次真实打包需要你确认后再跑。
+- **没有对真实 SSH 服务器执行过一次 live 部署**。密码/私钥认证、不同发行版的 `sha256sum` / `unzip` / `cp` 行为、带口令私钥和回滚链路都还没有联调。
+- 仅支持 Windows，项目路径和预设写死在宿主 `src-tauri/src/packrunner.rs`；换机器或换项目要改 Rust，不是可配置的通用打包器。
+- 算力端并行构建的失败归因仍以 npm 汇总日志为准，没有逐子包结构化结果。
+- 这个仓库目前不是 git 仓库，也没有远端；不按市场分发包发布。
