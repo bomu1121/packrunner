@@ -72,7 +72,8 @@
 ## 开发
 
 ```powershell
-cd D:\Develop\packrunner
+git clone https://github.com/bomu1121/packrunner.git
+cd packrunner
 npm install
 npm run verify
 npm run install:local
@@ -96,4 +97,4 @@ npm run install:local
 - **没有对真实 SSH 服务器执行过一次 live 部署**。密码/私钥认证、不同发行版的 `sha256sum` / `unzip` / `cp` 行为、带口令私钥和回滚链路都还没有联调。
 - 仅支持 Windows，项目路径和预设写死在宿主 `src-tauri/src/packrunner.rs`；换机器或换项目要改 Rust，不是可配置的通用打包器。
 - 算力端并行构建的失败归因仍以 npm 汇总日志为准，没有逐子包结构化结果。
-- 这个仓库目前不是 git 仓库，也没有远端；不按市场分发包发布。
+- 仓库已托管在 `https://github.com/bomu1121/packrunner`，只提交源码与校验脚本；`site/`、`dist/`、本地截图和测试产物不入库。尚未按插件市场分发包发布。
