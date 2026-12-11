@@ -1,5 +1,6 @@
 import type { DeployHistory, DeployProgress, DeployTarget, PackProject } from '../types'
 import { deployStageLabel, formatBytes, formatClock, formatDuration, statusLabel } from './deploy-format'
+import { QuietLoad } from '../lib/quiet-load'
 
 interface Check {
   label: string
@@ -217,7 +218,7 @@ export function DeployReleaseView({
             </div>
             {latestDeploy && <span class={`pr-status is-${latestDeploy.status}`}>{statusLabel(latestDeploy.status)}</span>}
           </header>
-          {loading && <div class="pr-empty is-compact">读取部署记录…</div>}
+          {loading && !latestDeploy && <QuietLoad label="读取部署记录…" compact />}
           {!loading && !latestDeploy && (
             <div class="pr-empty is-compact">
               <span>成功发布后会在这里留下一条可回滚的记录。</span>

@@ -24,7 +24,7 @@ if (sha256 !== lock.sha256) {
   fail(`style bytes drifted (expected ${String(lock.sha256).slice(0, 12)}, got ${sha256.slice(0, 12)})`)
 }
 
-for (const selector of ['.wf-input', '.wf-btn', '.wf-tabs', '.wf-seg', '.wf-check']) {
+for (const selector of ['.wf-input', '.wf-btn', '.wf-tabs', '.wf-seg', '.wf-check', '.wf-quiet', '.wf-quiet-line']) {
   if (!text.includes(selector)) fail(`shared base is missing ${selector}`)
 }
 

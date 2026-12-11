@@ -1,5 +1,6 @@
 import type { DeployHistory, HistoryItem } from '../types'
 import { formatBytes, formatClock, formatDuration, statusLabel } from './deploy-format'
+import { QuietLoad } from '../lib/quiet-load'
 
 interface Props {
   buildHistory: HistoryItem[]
@@ -64,7 +65,7 @@ export function DeployRecordsView({
           </div>
           <span class="pr-count">{deployHistory.length}</span>
         </header>
-        {loading && <div class="pr-empty">读取部署记录…</div>}
+        {loading && !deployHistory.length && <QuietLoad label="读取部署记录…" compact />}
         {!loading && deployHistory.length === 0 && (
           <div class="pr-empty">
             <b>还没有当前项目的部署记录</b>
@@ -72,7 +73,7 @@ export function DeployRecordsView({
             <button class="pr-btn" type="button" onClick={onOpenRelease}>去发布站</button>
           </div>
         )}
-        {!loading && deployHistory.length > 0 && (
+        {deployHistory.length > 0 && (
           <div class="pr-record-list">
             {deployHistory.map((item) => (
               <div class="pr-record-row" key={item.id}>
