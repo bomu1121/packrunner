@@ -1,0 +1,122 @@
+@media (max-width: 1120px) {
+  .pr-workflow { grid-template-columns: 220px minmax(0, 1fr); }
+  .pr-stage { padding: 22px 22px 28px; }
+  .pr-stage-grid,
+  .pr-release-layout { grid-template-columns: 1fr; }
+  .pr-stage-side {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 980px) {
+  .pr-head { gap: 12px; }
+  .pr-head-meta { display: none; }
+  .pr-project-switch select { width: 124px; }
+  .pr-stage-head { gap: 16px; }
+  .pr-stage-head p { max-width: 520px; }
+}
+
+@media (max-width: 860px) {
+  .pr-workflow {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .pr-flow {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--pr-line);
+  }
+  .pr-flow-head,
+  .pr-flow-foot { display: none; }
+  .pr-stations {
+    flex-direction: row;
+    gap: 4px;
+    margin-top: 0;
+  }
+  .pr-station {
+    width: auto;
+    min-width: 154px;
+    grid-template-columns: 24px minmax(0, 1fr);
+    padding: 8px;
+  }
+  .pr-station:not(:last-child)::after { display: none; }
+  .pr-station-tag { display: none; }
+  .pr-stage { padding: 18px 16px 24px; }
+  .pr-stage-head { flex-wrap: wrap; }
+  .pr-stage-badges { padding-top: 0; }
+}
+
+@media (max-width: 760px) {
+  .pr-brand small { display: none; }
+  .pr-head { min-height: 46px; padding: 0 10px; }
+  .pr-conn { display: none; }
+  .pr-stage-side { grid-template-columns: 1fr; }
+  .pr-stage-head h1 { font-size: 20px; }
+  .pr-command-row,
+  .pr-release-action-main {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .pr-command-actions,
+  .pr-release-buttons { justify-content: flex-end; }
+  .pr-target-toolbar { align-items: stretch; flex-direction: column; }
+  .pr-target-tools { justify-content: flex-end; }
+  .pr-record-row { grid-template-columns: 62px minmax(0, 1fr) auto; }
+  .pr-record-size,
+  .pr-record-time { display: none; }
+  .pr-dock-console { height: 142px; }
+  .pr-drawer-body { padding: 0 16px 16px; }
+  .pr-drawer-head { padding: 16px 16px 13px; }
+  .pr-drawer-foot { padding: 11px 16px; }
+}
+
+@media (max-width: 620px) {
+  .pr-head { grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+  .pr-project-switch { width: 100%; padding: 0 7px; }
+  .pr-project-switch select { width: 100%; }
+  .pr-head-right .pr-btn { width: 30px; padding: 0; }
+  .pr-head-right .pr-btn span { display: none; }
+  .pr-stage { padding: 15px 12px 20px; }
+  .pr-stage-head h1 { font-size: 19px; }
+  .pr-stage-head p { font-size: 12.5px; }
+  .pr-preset-grid { grid-template-columns: 1fr; }
+  .pr-option-row { align-items: stretch; flex-direction: column; gap: 9px; }
+  .pr-option-row .pr-field { width: 100%; }
+  .pr-check-line { min-height: 24px; }
+  .pr-stage-next { align-items: stretch; flex-direction: column; gap: 10px; }
+  .pr-stage-next .pr-btn { width: 100%; }
+  .pr-handoff { grid-template-columns: 1fr; }
+  .pr-handoff-arrow { transform: rotate(90deg); }
+  .pr-runbook { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 8px; }
+  .pr-runbook li:not(:last-child)::after { display: none; }
+  .pr-form-grid { grid-template-columns: 1fr; }
+  .pr-field.is-wide { grid-column: auto; }
+  .pr-drawer { width: 100vw; }
+  .pr-result-actions { align-items: stretch; flex-direction: column; }
+  .pr-result-actions > span { margin-left: 0; }
+  .pr-record-row { grid-template-columns: 58px minmax(0, 1fr) auto; gap: 8px; padding: 9px 12px; }
+  .pr-record-row .pr-btn { padding: 0 7px; }
+  .pr-dock-stage { display: none; }
+  .pr-dock-head { padding: 0 6px 0 10px; }
+  .pr-dock-tabs button { padding: 0 6px; }
+  .pr-dock-tabs em { display: none; }
+}
+
+@media (max-height: 720px) {
+  .pr-dock-console { height: 128px; }
+  .pr-stage { padding-top: 18px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pr-drawer,
+  .pr-drawer-layer,
+  .pr-toast { animation-duration: 0.01ms; }
+  .pr-progress > span { transition-duration: 0.01ms; }
+}

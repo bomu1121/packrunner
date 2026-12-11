@@ -1,0 +1,194 @@
+export interface PackPreset {
+  id: string
+  label: string
+  script: string
+  cleanScript: string | null
+  outputEnv: string | null
+  zipEnv: string
+  note: string
+}
+
+export interface ZipInfo {
+  path: string
+  bytes: number
+  modifiedMs: number
+}
+
+export interface PackProject {
+  id: string
+  name: string
+  subtitle: string
+  path: string
+  nodeVersion: string
+  nodeReady: boolean
+  layout: 'env-folders' | 'flat'
+  exists: boolean
+  branch: string
+  commit: string
+  dirty: boolean
+  dirtyFiles: number
+  presets: PackPreset[]
+  distEntries: string[]
+  zip: ZipInfo | null
+  error: string
+}
+
+export interface BranchInfo {
+  name: string
+  current: boolean
+}
+
+export interface BranchList {
+  current: string
+  dirty: boolean
+  dirtyFiles: number
+  branches: BranchInfo[]
+}
+
+export interface BuildLogEntry {
+  stream: 'stdout' | 'stderr' | string
+  line: string
+}
+
+export interface BuildResult {
+  projectId: string
+  presetId: string
+  label: string
+  nodeVersion: string
+  branch: string
+  commit: string
+  dirtyAtStart: boolean
+  durationMs: number
+  distDir: string
+  zipPath: string
+  zipBytes: number
+  zipEntries: number
+  renamedFrom: string | null
+  renamedTo: string | null
+  removed: string[]
+  precleaned: string[]
+  warnings: string[]
+  log: BuildLogEntry[]
+  logPath: string
+}
+
+export interface BuildProgress {
+  stage: string
+  percent: number
+  message: string
+}
+
+export interface DeployTarget {
+  id: string
+  name: string
+  host: string
+  port: number
+  username: string
+  auth: 'password' | 'key'
+  privateKeyPath: string | null
+  remoteRoot: string
+  zipPrefix: string | null
+  postDeployScript: string | null
+  hostKeyFingerprint: string
+  createdMs: number
+  updatedMs: number
+  hasSecret: boolean
+}
+
+export interface DeployTargetInput {
+  id?: string
+  name: string
+  host: string
+  port: number
+  username: string
+  auth: 'password' | 'key'
+  privateKeyPath?: string
+  remoteRoot: string
+  zipPrefix: string | null
+  postDeployScript?: string
+  hostKeyFingerprint: string
+  password?: string
+  privateKeyPassphrase?: string
+  clearSecret?: boolean
+}
+
+export interface DeployProbe {
+  hostKeyFingerprint: string
+  hostKeyAlgorithm: string
+}
+
+export interface DeployProgress {
+  stage: string
+  percent: number
+  message: string
+}
+
+export interface DeployHistory {
+  id: string
+  targetId: string
+  targetName: string
+  projectId: string
+  projectName: string
+  at: number
+  status: 'success' | 'failed' | 'cancelled' | 'rollback' | 'rollbackFailed' | string
+  zipBytes: number
+  sha256: string
+  durationMs: number
+  remoteRoot: string
+  backupPath: string
+  logPath: string
+  error: string
+  logTail: string[]
+}
+
+export interface DeployState {
+  targets: DeployTarget[]
+  history: DeployHistory[]
+}
+
+export interface DeployResult {
+  targetId: string
+  targetName: string
+  projectId?: string
+  projectName?: string
+  remoteRoot: string
+  backupPath?: string
+  stripComponents?: number
+  sha256?: string
+  zipBytes?: number
+  durationMs: number
+  logPath: string
+  log: string[]
+}
+
+export interface DeployActivity {
+  running: boolean
+  progress: DeployProgress
+  logs: string[]
+  result: DeployResult | null
+}
+
+export interface HistoryItem {
+  id: string
+  at: number
+  projectId: string
+  projectName: string
+  presetLabel: string
+  branch: string
+  commit: string
+  zipPath: string
+  zipBytes: number
+  zipEntries: number
+  durationMs: number
+}
+
+export interface SavedSettings {
+  activeId?: string
+  presetByProject?: Record<string, string>
+  preclean?: boolean
+  prune?: boolean
+  /** v0.1.0 name for `prune`; kept so saved settings survive the upgrade. */
+  clean?: boolean
+  renameTo?: string
+  openWhenDone?: boolean
+}

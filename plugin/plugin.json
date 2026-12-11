@@ -1,0 +1,38 @@
+{
+  "id": "packrunner.workbench",
+  "name": "打包台",
+  "version": "0.2.0",
+  "apiVersion": 2,
+  "minAppVersion": "0.1.0",
+  "description": "固定项目的分支切换、常用打包脚本、dist.zip 整理，以及带 SHA256 校验和备份回滚的 SSH 发布。只支持本机两个项目和两个固定产物，不接受任意路径或任意命令。",
+  "author": "yebian",
+  "repository": "https://github.com/bomu1121/packrunner",
+  "registry": "https://github.com/bomu1121/packrunner/releases/latest/download/registry.json",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "features": [
+    "管理端 / 算力端两个固定项目，不需要手输路径；分别固定 Node 16.20.2 / 22.12.0，不改 nvm 全局版本",
+    "读取当前分支、未提交改动和 dist 内已有环境",
+    "只在工作区干净时切换本地分支",
+    "运行预设的 npm 打包脚本，实时显示构建日志",
+    "可构建前清理缓存与上次产物；193 测试复用 build:test-193:clean",
+    "管理端可把 production-193 / production-187 改名为 production 后打包",
+    "默认清空 dist 中其他环境，只保留本次产物并生成 dist.zip",
+    "SSH 发布：SHA256 校验、主机指纹确认、备份回滚与可选发布后脚本"
+  ],
+  "main": "main.js",
+  "permissions": ["pack:read", "pack:run", "deploy:read", "deploy:run", "storage:readwrite"],
+  "panels": [
+    {
+      "id": "workbench",
+      "title": "打包台",
+      "url": "https://packrunner.invalid/",
+      "local": "index.html",
+      "width": 1480,
+      "height": 940,
+      "context": "workbench",
+      "capabilities": ["pack.read", "pack.run", "deploy.read", "deploy.run"],
+      "fields": []
+    }
+  ]
+}
