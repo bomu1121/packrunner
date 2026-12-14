@@ -53,6 +53,21 @@ function StopIcon() {
   )
 }
 
+function sdkStateMessage(state?: string): string {
+  switch (state) {
+    case 'ready':
+      return 'SDK 与主包来自同一次构建，可以一起发布'
+    case 'stale':
+      return 'SDK 包与当前主包不匹配，请重新运行 193 预设'
+    case 'missing':
+      return '没有生成 SDK 目录，请检查 portal-auth-sdk 构建'
+    case 'none':
+      return '还没有 SDK 包，请用 193 预设重新打包'
+    default:
+      return '当前项目不需要 SDK 包'
+  }
+}
+
 export function BuildStage({
   project,
   preset,
@@ -81,6 +96,19 @@ export function BuildStage({
     bytes: project.zip.bytes,
     at: project.zip.modifiedMs,
   } : null
+  const existingSdkArtifact = project?.sdkZip || null
+  const sdkRequired = project?.id === 'computing'
+  const mainReady = Boolean(result || project?.zip)
+  const sdkReady = result ? Boolean(result.sdk) : project?.sdkState === 'ready'
+  const checkTotal = sdkRequired ? 2 : 1
+  const checkPassed = (mainReady ? 1 : 0) + (sdkRequired && sdkReady ? 1 : 0)
+  const sdkDetail = result
+    ? result.sdk
+      ? `${formatBytes(result.sdk.bytes)} · ${result.sdk.entries} 项 · ${result.sdk.path}`
+      : '本次预设没有生成 dist-portal-auth-sdk.zip'
+    : project?.sdkZip
+      ? `${formatBytes(project.sdkZip.bytes)} · ${formatClock(project.sdkZip.modifiedMs)}`
+      : sdkStateMessage(project?.sdkState)
 
   return (
     <div class="pr-stage-grid">
@@ -170,6 +198,18 @@ export function BuildStage({
                 <CopyIcon />
               </button>
             </div>
+            {result.sdk && (
+              <div class="pr-artifact-hero">
+                <span class="pr-artifact-icon">SDK</span>
+                <div>
+                  <b>{project?.name || result.projectId} · dist-portal-auth-sdk.zip</b>
+                  <small title={result.sdk.path}>{result.sdk.path}</small>
+                </div>
+                <button class="pr-icon-btn" type="button" aria-label="复制 SDK ZIP 路径" onClick={() => onCopy(result.sdk!.path)}>
+                  <CopyIcon />
+                </button>
+              </div>
+            )}
             <div class="pr-facts">
               <div><span>产物目录</span><b title={result.distDir}>{result.distDir}</b></div>
               <div><span>分支 / 提交</span><b>{result.branch || '—'} · {result.commit || '—'}</b></div>
@@ -210,7 +250,22 @@ export function BuildStage({
                 <CopyIcon />
               </button>
             </div>
+            {existingSdkArtifact && (
+              <div class="pr-artifact-hero">
+                <span class="pr-artifact-icon">SDK</span>
+                <div>
+                  <b>{project?.name || '当前项目'} · dist-portal-auth-sdk.zip</b>
+                  <small title={existingSdkArtifact.path}>{existingSdkArtifact.path}</small>
+                </div>
+                <button class="pr-icon-btn" type="button" aria-label="复制 SDK ZIP 路径" onClick={() => onCopy(existingSdkArtifact.path)}>
+                  <CopyIcon />
+                </button>
+              </div>
+            )}
             <p class="pr-result-line">这份产物生成于 {formatClock(existingArtifact.at)}。可以直接发布，也可以重新打包。</p>
+            {sdkRequired && project?.sdkState !== 'ready' && (
+              <p class="pr-result-line is-warn">{sdkStateMessage(project?.sdkState)}</p>
+            )}
             <div class="pr-result-actions">
               <button class="pr-btn pr-btn-primary" type="button" onClick={onNext}>下一步：发布</button>
               <button class="pr-btn pr-btn-ghost" type="button" onClick={onReveal}>
@@ -248,6 +303,9 @@ export function BuildStage({
             <div><span>分支</span><b>{project?.branch || '—'}</b></div>
             <div><span>提交</span><b>{project?.commit || '—'}</b></div>
             <div><span>ZIP</span><b>{result ? formatBytes(result.zipBytes) : project?.zip ? formatBytes(project.zip.bytes) : '未生成'}</b></div>
+            {sdkRequired && (
+              <div><span>SDK ZIP</span><b>{result ? result.sdk ? formatBytes(result.sdk.bytes) : '未生成' : project?.sdkZip ? formatBytes(project.sdkZip.bytes) : '未生成'}</b></div>
+            )}
           </div>
         </section>
 
@@ -257,16 +315,25 @@ export function BuildStage({
               <span class="pr-kicker">Output</span>
               <h2>产物检查</h2>
             </div>
-            <span class={`pr-check-score ${result || project?.zip ? 'is-ok' : ''}`}>{result || project?.zip ? '1/1' : '0/1'}</span>
+            <span class={`pr-check-score ${checkPassed === checkTotal ? 'is-ok' : ''}`}>{checkPassed}/{checkTotal}</span>
           </header>
           <div class="pr-check-list">
-            <div class={`pr-check-item ${result || project?.zip ? 'is-ok' : 'is-warn'}`}>
-              <span aria-hidden="true">{result || project?.zip ? '✓' : '!'}</span>
+            <div class={`pr-check-item ${mainReady ? 'is-ok' : 'is-warn'}`}>
+              <span aria-hidden="true">{mainReady ? '✓' : '!'}</span>
               <div>
                 <b>dist.zip 可发布</b>
-                <small>{result || project?.zip ? 'ZIP 已存在，可以进入发布站' : '完成一次打包后再进入发布站'}</small>
+                <small>{mainReady ? 'ZIP 已存在，可以进入发布站' : '完成一次打包后再进入发布站'}</small>
               </div>
             </div>
+            {sdkRequired && (
+              <div class={`pr-check-item ${sdkReady ? 'is-ok' : 'is-warn'}`}>
+                <span aria-hidden="true">{sdkReady ? '✓' : '!'}</span>
+                <div>
+                  <b>SDK 包可同步发布</b>
+                  <small>{sdkDetail}</small>
+                </div>
+              </div>
+            )}
             <div class="pr-check-item is-neutral">
               <span aria-hidden="true">i</span>
               <div>

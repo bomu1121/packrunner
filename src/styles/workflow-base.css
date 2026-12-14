@@ -11,6 +11,7 @@
   --pr-line-strong: var(--shell-border-strong, rgb(26 28 31 / 0.16));
   --pr-hover: var(--shell-hover, rgb(26 28 31 / 0.055));
   --pr-pressed: var(--shell-pressed, rgb(26 28 31 / 0.09));
+  --pr-selected: var(--shell-selected, rgb(26 28 31 / 0.075));
   --pr-blue: var(--blue, #0969da);
   --pr-ok: var(--green, #1a7f37);
   --pr-ok-bg: color-mix(in srgb, var(--pr-ok) 9%, var(--pr-card));
@@ -43,6 +44,7 @@
   --pr-line-strong: rgb(255 255 255 / 0.16);
   --pr-hover: rgb(255 255 255 / 0.06);
   --pr-pressed: rgb(255 255 255 / 0.1);
+  --pr-selected: var(--shell-selected, rgb(255 255 255 / 0.085));
   --pr-blue: var(--blue, #4493f8);
   --pr-ok: var(--green, #3fb950);
   --pr-ok-bg: color-mix(in srgb, var(--pr-ok) 12%, var(--pr-card));
@@ -141,29 +143,7 @@ code {
 .pr-brand small { color: var(--pr-ink-3); font-size: 11.5px; }
 
 .pr-head-project { display: flex; min-width: 0; align-items: center; gap: 10px; }
-.pr-project-switch {
-  display: inline-flex;
-  height: 32px;
-  min-width: 0;
-  align-items: center;
-  gap: 7px;
-  padding: 0 8px;
-  border: 1px solid var(--pr-line);
-  border-radius: var(--pr-radius-control);
-  background: var(--pr-card);
-  transition: border-color var(--pr-ease), background-color var(--pr-ease);
-}
-.pr-project-switch:hover { border-color: var(--pr-line-strong); }
-.pr-project-switch select {
-  width: 142px;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--pr-ink);
-  font-size: 12.5px;
-  cursor: pointer;
-}
+.pr-project-switch.pr-select { width: 174px; flex: none; }
 .pr-head-meta {
   overflow: hidden;
   color: var(--pr-ink-3);
@@ -270,6 +250,86 @@ code {
 .pr-field select:disabled { opacity: 0.5; }
 .pr-field input::placeholder { color: var(--pr-ink-3); }
 .pr-field.is-wide { grid-column: 1 / -1; }
+
+.pr-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.pr-select-trigger {
+  display: inline-flex;
+  width: 100%;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px 0 10px;
+  text-align: left;
+  cursor: pointer;
+}
+.pr-select-value {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pr-select-caret {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--pr-ink-3);
+  transition: transform var(--pr-ease);
+}
+.pr-select.is-open .pr-select-caret { transform: rotate(180deg); }
+.pr-select-menu {
+  position: fixed;
+  z-index: 240;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: pr-select-in 0.13s ease-out;
+}
+.pr-select-menu > .pr-select-option {
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 7px;
+  text-align: left;
+}
+.pr-select-option-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pr-select-option > svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pr-select-menu > .pr-select-option:hover:not(:disabled),
+.pr-select-menu > .pr-select-option.is-active {
+  background: var(--pr-hover);
+  color: var(--pr-ink);
+}
+.pr-select-menu > .pr-select-option.is-selected {
+  background: var(--pr-selected);
+  color: var(--pr-ink);
+  font-weight: 500;
+}
+.pr-select-menu > .pr-select-option.is-selected.is-active,
+.pr-select-menu > .pr-select-option.is-selected:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pr-ink) 10%, var(--pr-card));
+}
+.pr-select-option:focus-visible { outline: 0; }
 
 .pr-kicker {
   color: var(--pr-ink-3);
@@ -650,6 +710,49 @@ code {
 .pr-dock .pr-chevron { font-size: 13px; line-height: 1; }
 .pr-dock-console { height: 166px; border-top: 1px solid var(--pr-line-soft); }
 
+/* ---------- confirm dialog ---------- */
+
+.pr-confirm-layer {
+  position: fixed;
+  z-index: 300;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(0 0 0 / 0.34);
+  backdrop-filter: blur(2px);
+  animation: pr-fade 0.14s ease-out;
+}
+.pr-confirm {
+  width: min(400px, calc(100vw - 32px));
+  padding: 18px;
+  border: 1px solid var(--pr-line-strong);
+  border-radius: var(--pr-radius-card);
+  background: var(--pr-card);
+  box-shadow: var(--pr-shadow-raised);
+}
+.pr-confirm-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  margin-bottom: 12px;
+  border: 1px solid var(--pr-line);
+  border-radius: var(--pr-radius-control);
+  background: var(--pr-soft);
+  color: var(--pr-ink-2);
+}
+.pr-confirm-icon.is-danger {
+  border-color: color-mix(in srgb, var(--pr-danger) 28%, var(--pr-line));
+  background: var(--pr-danger-bg);
+  color: var(--pr-danger);
+}
+.pr-confirm-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pr-confirm h3 { margin: 0 0 7px; color: var(--pr-ink); font-size: 14px; font-weight: 600; line-height: 1.45; }
+.pr-confirm p { margin: 0; color: var(--pr-ink-3); font-size: 11.5px; line-height: 1.65; white-space: pre-line; }
+.pr-confirm footer { display: flex; justify-content: flex-end; gap: 7px; margin-top: 16px; }
+.pr-confirm .pr-btn:focus-visible { outline: 2px solid var(--pr-blue); outline-offset: 2px; }
+
 @keyframes pr-rise {
   from { opacity: 0; transform: translate(-50%, -4px); }
   to { opacity: 1; transform: translate(-50%, 0); }
@@ -657,4 +760,8 @@ code {
 @keyframes pr-fade {
   from { opacity: 0; }
   to { opacity: 1; }
+}
+@keyframes pr-select-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
 }

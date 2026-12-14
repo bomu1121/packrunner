@@ -46,7 +46,10 @@ export function DeployRecordsView({
                 <span class="pr-record-mark is-ok" aria-hidden="true">✓</span>
                 <div class="pr-record-main">
                   <b>{item.presetLabel}</b>
-                  <small>{item.branch || '无分支'} · {item.commit || '无提交'} · {formatDuration(item.durationMs)} · {item.zipEntries} 项</small>
+                  <small>
+                    {item.branch || '无分支'} · {item.commit || '无提交'} · {formatDuration(item.durationMs)} · {item.zipEntries} 项
+                    {item.sdkBytes ? ` · SDK ${formatBytes(item.sdkBytes)}` : ''}
+                  </small>
                 </div>
                 <span class="pr-record-size">{formatBytes(item.zipBytes)}</span>
                 <span class="pr-record-time">{formatClock(item.at)}</span>
@@ -81,6 +84,9 @@ export function DeployRecordsView({
                 <div class="pr-record-main">
                   <b>{item.targetName}</b>
                   <small>{formatClock(item.at)} · {formatDuration(item.durationMs)} · {item.remoteRoot}</small>
+                  {item.sdkRemoteRoot && (
+                    <small>SDK · {item.sdkRemoteRoot}{item.sdkZipBytes ? ` · ${formatBytes(item.sdkZipBytes)}` : ''}</small>
+                  )}
                   {item.error && <em title={item.error}>{item.error}</em>}
                 </div>
                 <span class="pr-record-size">{formatBytes(item.zipBytes)}</span>

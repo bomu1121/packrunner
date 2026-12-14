@@ -1,4 +1,5 @@
 import type { BranchList, PackPreset, PackProject } from '../types'
+import { SelectMenu } from './SelectMenu'
 
 interface Props {
   project?: PackProject
@@ -101,21 +102,20 @@ export function PrepareStage({
             {dirtyCount > 0 && <em>{dirtyCount} 个未提交改动</em>}
           </div>
           <div class="pr-branch-control">
-            <label class="pr-field">
+            <div class="pr-field">
               <span>切换到本机分支</span>
-              <select
+              <SelectMenu
+                ariaLabel="切换到本机分支"
                 value={branchChoice}
+                options={(branches?.branches || []).map((item) => ({
+                  value: item.name,
+                  label: `${item.name}${item.current ? '（当前）' : ''}`,
+                }))}
+                placeholder={branches ? '没有本机分支' : '读取分支…'}
                 disabled={branchLocked || !branches || branches.branches.length === 0}
-                onChange={(event) => onBranchChoice((event.currentTarget as HTMLSelectElement).value)}
-              >
-                {!branches && <option value="">读取分支…</option>}
-                {branches?.branches.map((item) => (
-                  <option value={item.name} key={item.name}>
-                    {item.name}{item.current ? '（当前）' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={onBranchChoice}
+              />
+            </div>
             <button
               class="pr-btn"
               type="button"
@@ -186,16 +186,17 @@ export function PrepareStage({
               <span>构建后只保留本次环境</span>
             </label>
             {project?.layout === 'env-folders' ? (
-              <label class="pr-field">
+              <div class="pr-field">
                 <span>产物目录名</span>
-                <select
+                <SelectMenu
+                  ariaLabel="产物目录名"
                   value={renameTo}
+                  options={renameOptions.map((name) => ({ value: name, label: name }))}
+                  placeholder="无可选目录"
                   disabled={running || renameOptions.length === 0}
-                  onChange={(event) => onChangeRename((event.currentTarget as HTMLSelectElement).value)}
-                >
-                  {renameOptions.map((name) => <option value={name} key={name}>{name}</option>)}
-                </select>
-              </label>
+                  onChange={onChangeRename}
+                />
+              </div>
             ) : (
               <span class="pr-flat-note">扁平 dist：压缩 dist/，不改名</span>
             )}

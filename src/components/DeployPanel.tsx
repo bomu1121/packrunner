@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as client from '../lib/client'
+import { ConfirmDialog, type ConfirmRequest } from './ConfirmDialog'
 import { DeployRecordsView } from './DeployRecordsView'
 import { DeployReleaseView } from './DeployReleaseView'
 import { DeployTargetDrawer } from './DeployTargetDrawer'
@@ -35,6 +36,23 @@ function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+function sdkStateLabel(state?: string): string {
+  switch (state) {
+    case 'ready':
+      return 'SDK 包已同步，可与主包一起发布'
+    case 'stale':
+      return 'SDK 包已过期，请重新运行 193 预设'
+    case 'missing':
+      return 'SDK 目录不存在，请重新运行 193 预设'
+    case 'none':
+      return '缺少 SDK 包，请用 193 预设打包'
+    default:
+      return 'SDK 状态未知'
+  }
+}
+
+type PendingConfirm = ConfirmRequest & { run: () => Promise<void> }
+
 export function DeployPanel({
   project,
   result,
@@ -62,6 +80,7 @@ export function DeployPanel({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [resultInfo, setResultInfo] = useState<DeployResult | null>(null)
+  const [confirmRequest, setConfirmRequest] = useState<PendingConfirm | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const consoleRef = useRef<HTMLDivElement | null>(null)
   const firstFieldRef = useRef<HTMLInputElement | null>(null)
@@ -76,7 +95,16 @@ export function DeployPanel({
   const latestDeploy = projectDeployHistory[0]
   const busy = running || saving || probing || Boolean(rollingBack)
   const percent = Math.max(0, Math.min(100, progress.percent || 0))
-  const canDeploy = Boolean(project?.exists && project.zip && target && !busy && !disabled)
+  const sdkRequired = project?.id === 'computing'
+  const sdkReady = project?.sdkState === 'ready'
+  const canDeploy = Boolean(
+    project?.exists
+    && project.zip
+    && target
+    && !busy
+    && !disabled
+    && (!sdkRequired || sdkReady),
+  )
   const builtFiles = result && project && result.projectId === project.id ? result.zipEntries : null
   const preflight = [
     {
@@ -84,6 +112,15 @@ export function DeployPanel({
       detail: project?.zip ? `${formatBytes(project.zip.bytes)} · ${formatClock(project.zip.modifiedMs)}` : '需要先生成 dist.zip',
       ok: Boolean(project?.zip),
     },
+    ...(sdkRequired
+      ? [{
+          label: 'SDK 包已同步',
+          detail: sdkReady && project?.sdkZip
+            ? `${formatBytes(project.sdkZip.bytes)} · ${formatClock(project.sdkZip.modifiedMs)}`
+            : sdkStateLabel(project?.sdkState),
+          ok: sdkReady,
+        }]
+      : []),
     {
       label: '部署目标已选择',
       detail: target ? `${target.name} · ${target.username}@${target.host}` : '还没有可用的 SSH 目标',
@@ -229,23 +266,31 @@ export function DeployPanel({
     }
   }
 
-  async function deleteTarget(): Promise<void> {
+  function deleteTarget(): void {
     if (!form.id) return
-    if (!window.confirm(`删除部署目标「${form.name || form.host}」？凭据也会一起删除。`)) return
-    setSaving(true)
-    setError('')
-    try {
-      await client.deleteDeployTarget(form.id)
-      setEditing(false)
-      setForm({ ...EMPTY_FORM })
-      await refresh()
-      setNotice('部署目标已删除')
-      window.setTimeout(() => setNotice(''), 2200)
-    } catch (cause) {
-      setError(errorText(cause))
-    } finally {
-      setSaving(false)
-    }
+    const snapshot = { ...form }
+    setConfirmRequest({
+      title: `删除部署目标「${form.name || form.host}」？`,
+      detail: '凭据也会一起删除；远端目录和部署记录不受影响。',
+      confirmLabel: '删除目标',
+      tone: 'danger',
+      run: async () => {
+        setSaving(true)
+        setError('')
+        try {
+          await client.deleteDeployTarget(snapshot.id)
+          setEditing(false)
+          setForm({ ...EMPTY_FORM })
+          await refresh()
+          setNotice('部署目标已删除')
+          window.setTimeout(() => setNotice(''), 2200)
+        } catch (cause) {
+          setError(errorText(cause))
+        } finally {
+          setSaving(false)
+        }
+      },
+    })
   }
 
   function onProgress(next: DeployProgress): void {
@@ -307,8 +352,17 @@ export function DeployPanel({
     setProgress((current) => ({ ...current, stage: 'cleanup', message: '正在取消…' }))
   }
 
-  async function rollback(item: DeployHistory): Promise<void> {
-    if (!window.confirm(`回滚到 ${formatClock(item.at)} 的上一版？\n${item.remoteRoot}`)) return
+  function rollback(item: DeployHistory): void {
+    setConfirmRequest({
+      title: `回滚到 ${formatClock(item.at)} 的上一版？`,
+      detail: item.remoteRoot,
+      confirmLabel: '回滚',
+      tone: 'danger',
+      run: () => performRollback(item),
+    })
+  }
+
+  async function performRollback(item: DeployHistory): Promise<void> {
     const controller = new AbortController()
     setRollingBack(item.id)
     setError('')
@@ -332,6 +386,13 @@ export function DeployPanel({
     } finally {
       setRollingBack('')
     }
+  }
+
+  function runConfirm(): void {
+    const current = confirmRequest
+    if (!current) return
+    setConfirmRequest(null)
+    void current.run()
   }
 
   return (
@@ -393,6 +454,12 @@ export function DeployPanel({
         onProbe={() => void probe()}
         onSave={() => void saveTarget()}
         onDelete={() => void deleteTarget()}
+      />
+
+      <ConfirmDialog
+        request={confirmRequest}
+        onCancel={() => setConfirmRequest(null)}
+        onConfirm={runConfirm}
       />
     </section>
   )

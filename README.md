@@ -15,11 +15,13 @@
   - 固定使用 **Node 22.12.0**（项目 `.nvmrc` 的版本）
   - `build:test`、`build:test-193`、`build:prod-193`、`build:prod`、`build:prod-187`
   - 主包输出扁平 `dist/`
+  - 193 预设额外输出 `dist-portal-auth-sdk/`，打包时生成 `dist-portal-auth-sdk.zip` 并与主包记录配对指纹
 
 ## 处理规则
 
 - 管理端：构建成功后，默认把选中的环境目录改名为面板里指定的名字（默认 `production` / `test`），清空 `dist` 中其他环境，再压缩成项目根目录的 `dist.zip`。ZIP 内保留 `dist/` 一层，和现有部署脚本匹配。
 - 算力端：`dist` 是扁平输出，构建工具自己覆盖；插件不再清理 `dist`，直接把 `dist/` 连同外层目录压成 `dist.zip`。
+- 算力端 193 预设：同时压缩 `dist-portal-auth-sdk/`，要求 `portal-auth-sdk.js`、`portal-auth-sdk.css`、`version.json` 都存在；发布时两份 ZIP 必须来自同一次构建。
 - 需要改名的目标目录已存在时，会先移到 `%APPDATA%\com.yebian.notes\packrunner\backups\<project>\`；直接构建到同名目录（如 `build:prod` → `dist/production`）由构建工具覆盖，不再另备份。构建日志写到同目录的 `logs\`。
 - 默认开启「构建前清理上次产物」：管理端 `test-193` 直接运行项目已有的 `build:test-193:clean`（`rimraf node_modules/.cache dist/test && npm run build:test-193`），其他预设由宿主只删除本次目标环境、保留 `node_modules/.cache`（项目已按构建命令隔离 HardSource 缓存）；算力端普通预设删除 `dist`、`dist-embed`、`dist-workOrder`，193 预设额外删除 `dist-portal-auth-sdk`。这一步和「构建后只保留本次环境」是两个独立选项。
 - 切分支只在工作区没有未提交改动时允许。有改动会直接拒绝，不会自动 stash 或覆盖。
@@ -51,13 +53,14 @@
 
 发布流程：
 
-1. 只读取两个固定项目根目录的 `dist.zip`。
-2. 自动按最浅的 `index.html` 找部署根；一个 ZIP 含多个环境时，在「ZIP 内目录」填 `dist/production`，只发布该子树。
+1. 只读取两个固定项目根目录的固定产物；算力端同时要求 `dist.zip` 和 `dist-portal-auth-sdk.zip`。
+2. 主包自动按最浅的 `index.html` 找部署根；一个 ZIP 含多个环境时，在「ZIP 内目录」填 `dist/production`，只发布该子树。SDK 包按三个入口文件识别 `dist-portal-auth-sdk/` 外层。
 3. 用保存的 SSH 主机指纹校验服务器，密码或私钥只在宿主内使用。
-4. SFTP 上传后，在远端计算 `sha256sum` 并与本地比对。
-5. 解压到临时目录，检查 `index.html`，把旧线上目录改名为备份，再把新内容原子换入。
-6. 可选执行远端目录内的相对 `.sh`；失败或取消会恢复旧版本。
-7. 保留最近 5 个备份，历史里可一键回滚。
+4. SFTP 上传后，分别计算两份 ZIP 的远端 `sha256sum` 并与本地比对。
+5. 分别解压到临时目录，检查主包 `index.html` 和 SDK 三个入口文件。
+6. 算力端把 SDK 部署到主站父目录下的 `portal-auth-sdk/`，先备份两份旧目录，再同步原子切换；失败或取消会一起恢复。
+7. 可选执行主站远端目录内的相对 `.sh`。
+8. 两份产物各保留最近 5 个备份，历史里可一键联合回滚。
 
 ## 权限边界
 
@@ -84,10 +87,11 @@ npm run install:local
 ## 当前验证
 
 - `npm run verify` 通过：TypeScript 类型检查、SDK 字节校验、生产构建、清单/站点断言。
-- 当前产物：JS **78.55 kB / gzip 25.11 kB**，CSS **45.41 kB / gzip 7.87 kB**，SDK **1.2.0 / `4e20c9984765`**。
+- 当前产物：JS **89.46 kB / gzip 28.65 kB**，CSS **49.03 kB / gzip 8.53 kB**，SDK **1.2.0 / `4e20c9984765`**。
 - 工作流界面已在独立 Vite 预览中完成 1600 / 900 / 680 / 600px 与暗色截图验收；打包 → 产物 → 发布 → 记录交互链在模拟宿主上通过，打包和发布日志能分别写入底部日志坞。
-- 宿主 `packrunner` 7 个单元测试通过：改名并只保留目标环境、保留其他环境、ZIP 保留 `dist/` 外层、目录名拒绝穿越、项目 Node 版本固定、预清理只删目标环境并保留缓存、扁平布局只有 193 预设才清 `dist-portal-auth-sdk`。
-- 宿主 `deploy` 10 个单元测试通过：ZIP 路径安全、符号链接拒绝、多环境目录拒绝与显式前缀、远端目录、脚本路径、DPAPI 往返；另有 `github.com:22` 真实 SSH 握手冒烟（只读主机指纹，不认证、不上传）。
+- 算力端 193 构建会同时生成项目根目录的 `dist.zip` 与 `dist-portal-auth-sdk.zip`，并把两份 ZIP 的大小/修改时间写入 `packrunner/artifacts/computing.json`；发布前缺包、过期或不是同一次构建都会拦截。
+- 宿主 `packrunner` 相关过滤测试 10/10 通过：改名并只保留目标环境、保留其他环境、ZIP 保留 `dist/` 外层、目录名拒绝穿越、项目 Node 版本固定、预清理只删目标环境并保留缓存、扁平布局只有 193 预设才清 `dist-portal-auth-sdk`，以及 SDK ZIP 与配对清单。
+- 宿主 `deploy` 相关过滤测试 12/12 通过：ZIP 路径安全、符号链接拒绝、多环境目录拒绝与显式前缀、远端目录、脚本路径、DPAPI 往返、SDK 同级目录、双包联合恢复和回滚历史兼容；另有 1 个 `github.com:22` 真实 SSH 握手冒烟默认 ignored（只读主机指纹，不认证、不上传）。
 - 宿主的 Node 版本固定与预清理逻辑已补单测；真实子进程 PATH 已验证管理端 `node16` 返回 Node 16.20.2 / npm 8.19.4，算力端 Node 22.12.0 / npm 10.9.0。
 - 宿主 `packrunner_rpc` 已完成管理端、算力端的真实 dev 只读冒烟：分支、提交、未提交改动、5 个预设和既有 `dist.zip` 都能读回；工作区有改动时切分支按钮锁定。
 

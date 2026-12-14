@@ -196,6 +196,8 @@
   padding: 14px;
   border-bottom: 1px solid var(--pr-line-soft);
 }
+
+.pr-artifact-hero + .pr-artifact-hero { margin-top: 8px; }
 .pr-artifact-icon {
   display: grid;
   width: 38px;

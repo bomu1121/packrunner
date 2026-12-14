@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'preact/hooks'
 import type { DeployForm } from './deploy-form'
+import { SelectMenu } from './SelectMenu'
 
 interface Props {
   open: boolean
@@ -35,7 +37,43 @@ export function DeployTargetDrawer({
   onSave,
   onDelete,
 }: Props) {
+  const drawerRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    return () => {
+      if (previous?.isConnected) previous.focus()
+    }
+  }, [open])
+
   if (!open) return null
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      if (busy) return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+      return
+    }
+    if (event.key !== 'Tab' || !drawerRef.current) return
+    const items = [
+      ...drawerRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter((element) => element.getClientRects().length > 0)
+    const first = items[0]
+    const last = items[items.length - 1]
+    if (!first || !last) return
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === drawerRef.current)) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === drawerRef.current)) {
+      event.preventDefault()
+      first.focus()
+    }
+  }
 
   return (
     <div
@@ -44,7 +82,15 @@ export function DeployTargetDrawer({
         if (event.target === event.currentTarget && !busy) onClose()
       }}
     >
-      <aside class="pr-drawer" role="dialog" aria-modal="true" aria-labelledby="pr-target-drawer-title">
+      <aside
+        ref={drawerRef}
+        class="pr-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pr-target-drawer-title"
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
         <header class="pr-drawer-head">
           <div>
             <span class="pr-kicker">SSH Target</span>
@@ -72,16 +118,18 @@ export function DeployTargetDrawer({
                   placeholder="193 测试机"
                 />
               </label>
-              <label class="pr-field is-wide">
+              <div class="pr-field is-wide">
                 <span>认证方式</span>
-                <select
+                <SelectMenu
+                  ariaLabel="认证方式"
                   value={form.auth}
-                  onChange={(event) => onUpdate('auth', (event.currentTarget as HTMLSelectElement).value as DeployForm['auth'])}
-                >
-                  <option value="password">密码（DPAPI 保存）</option>
-                  <option value="key">私钥</option>
-                </select>
-              </label>
+                  options={[
+                    { value: 'password', label: '密码（DPAPI 保存）' },
+                    { value: 'key', label: '私钥' },
+                  ]}
+                  onChange={(value) => onUpdate('auth', value as DeployForm['auth'])}
+                />
+              </div>
             </div>
           </section>
 

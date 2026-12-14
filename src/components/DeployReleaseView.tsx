@@ -1,11 +1,19 @@
 import type { DeployHistory, DeployProgress, DeployTarget, PackProject } from '../types'
 import { deployStageLabel, formatBytes, formatClock, formatDuration, statusLabel } from './deploy-format'
 import { QuietLoad } from '../lib/quiet-load'
+import { SelectMenu } from './SelectMenu'
 
 interface Check {
   label: string
   detail: string
   ok: boolean
+}
+
+function sdkSiblingRoot(remoteRoot?: string): string {
+  if (!remoteRoot) return ''
+  const index = remoteRoot.lastIndexOf('/')
+  if (index <= 0) return `${remoteRoot.replace(/\/$/, '')}/portal-auth-sdk`
+  return `${remoteRoot.slice(0, index)}/portal-auth-sdk`
 }
 
 interface Props {
@@ -64,6 +72,14 @@ export function DeployReleaseView({
               {project?.zip
                 ? `${formatBytes(project.zip.bytes)} · ${formatClock(project.zip.modifiedMs)}${builtFiles == null ? '' : ` · ${builtFiles} 个文件`}`
                 : '还没有可用 dist.zip'}
+              {project?.id === 'computing' && (
+                <>
+                  <br />
+                  {project.sdkState === 'ready' && project.sdkZip
+                    ? `SDK ${formatBytes(project.sdkZip.bytes)} · 同步发布`
+                    : 'SDK 未就绪，部署会被宿主拦截'}
+                </>
+              )}
             </small>
           </div>
           <span class="pr-handoff-arrow" aria-hidden="true">→</span>
@@ -84,19 +100,20 @@ export function DeployReleaseView({
           </header>
 
           <div class="pr-target-toolbar">
-            <label class="pr-field pr-target-select">
+            <div class="pr-field pr-target-select">
               <span>已保存目标</span>
-              <select
+              <SelectMenu
+                ariaLabel="已保存目标"
                 value={target?.id || ''}
+                options={targets.map((item) => ({
+                  value: item.id,
+                  label: `${item.name} · ${item.username}@${item.host}`,
+                }))}
+                placeholder="还没有目标"
                 disabled={busy}
-                onChange={(event) => onTargetChange((event.currentTarget as HTMLSelectElement).value)}
-              >
-                {targets.length === 0 && <option value="">还没有目标</option>}
-                {targets.map((item) => (
-                  <option value={item.id} key={item.id}>{item.name} · {item.username}@{item.host}</option>
-                ))}
-              </select>
-            </label>
+                onChange={onTargetChange}
+              />
+            </div>
             <div class="pr-target-tools">
               <button class="pr-btn" type="button" onClick={onNew} disabled={busy}>新增</button>
               <button class="pr-btn" type="button" onClick={onEdit} disabled={busy || !target}>编辑</button>
@@ -122,6 +139,12 @@ export function DeployReleaseView({
                 <span>ZIP 内目录</span>
                 <b>{target.zipPrefix || '自动识别'}</b>
               </div>
+              {project?.id === 'computing' && (
+                <div>
+                  <span>SDK 远端目录</span>
+                  <b title={sdkSiblingRoot(target.remoteRoot)}>{sdkSiblingRoot(target.remoteRoot)}</b>
+                </div>
+              )}
               <div class="is-wide">
                 <span>主机指纹</span>
                 <b title={target.hostKeyFingerprint}>{target.hostKeyFingerprint || '未确认'}</b>
@@ -147,7 +170,11 @@ export function DeployReleaseView({
             <div>
               <span class="pr-kicker">Release</span>
               <b>{running ? progress.message || '正在发布…' : `把 ${project?.name || '当前包'} 发布到 ${target?.name || 'SSH 目标'}`}</b>
-              <small>宿主执行 SFTP 上传、SHA256 校验、远端备份与切换；面板不接触私钥和已保存密码。</small>
+              <small>
+                {project?.id === 'computing'
+                  ? '宿主同步上传主包与 SDK 包，分别校验 SHA256、备份并原子切换；任一步失败会一起恢复。'
+                  : '宿主执行 SFTP 上传、SHA256 校验、远端备份与切换；面板不接触私钥和已保存密码。'}
+              </small>
             </div>
             <div class="pr-release-buttons">
               {running ? (
@@ -182,11 +209,11 @@ export function DeployReleaseView({
             <span class="pr-card-note">点击部署后按序执行</span>
           </header>
           <ol class="pr-runbook">
-            <li><span>1</span><b>上传 dist.zip</b><small>SFTP</small></li>
-            <li><span>2</span><b>SHA256 校验</b><small>完整性</small></li>
-            <li><span>3</span><b>备份当前版本</b><small>可回滚</small></li>
-            <li><span>4</span><b>原子切换</b><small>替换目录</small></li>
-            <li><span>5</span><b>检查 index.html</b><small>发布验收</small></li>
+            <li><span>1</span><b>{project?.id === 'computing' ? '上传主包 + SDK 包' : '上传 dist.zip'}</b><small>SFTP</small></li>
+            <li><span>2</span><b>{project?.id === 'computing' ? '两份 SHA256 校验' : 'SHA256 校验'}</b><small>完整性</small></li>
+            <li><span>3</span><b>{project?.id === 'computing' ? '备份主站与 SDK' : '备份当前版本'}</b><small>可回滚</small></li>
+            <li><span>4</span><b>{project?.id === 'computing' ? '同步原子切换' : '原子切换'}</b><small>替换目录</small></li>
+            <li><span>5</span><b>{project?.id === 'computing' ? '检查 index.html / SDK 文件' : '检查 index.html'}</b><small>发布验收</small></li>
           </ol>
         </section>
       </div>

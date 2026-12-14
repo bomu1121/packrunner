@@ -4,6 +4,7 @@ import * as client from './lib/client'
 import { BuildStage } from './components/BuildStage'
 import { DeployPanel } from './components/DeployPanel'
 import { PrepareStage } from './components/PrepareStage'
+import { SelectMenu } from './components/SelectMenu'
 import type {
   BranchList,
   BuildLogEntry,
@@ -450,6 +451,8 @@ export function App() {
       zipPath: next.zipPath,
       zipBytes: next.zipBytes,
       zipEntries: next.zipEntries,
+      sdkPath: next.sdk?.path,
+      sdkBytes: next.sdk?.bytes,
       durationMs: next.durationMs,
     }
     setHistory((current) => {
@@ -548,13 +551,16 @@ export function App() {
         </div>
 
         <div class="pr-head-project">
-          <label class="pr-project-switch">
-            <span class={`pr-dot ${project ? `is-${projectState(project)}` : 'is-empty'}`} />
-            <select value={project?.id || ''} onChange={(event) => selectProject((event.currentTarget as HTMLSelectElement).value)} disabled={running || deployRunning}>
-              {projects.length === 0 && <option value="">读取项目…</option>}
-              {projects.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-            </select>
-          </label>
+          <SelectMenu
+            className="pr-project-switch"
+            ariaLabel="切换项目"
+            value={project?.id || ''}
+            options={projects.map((item) => ({ value: item.id, label: item.name }))}
+            placeholder="读取项目…"
+            disabled={running || deployRunning}
+            onChange={selectProject}
+            leading={<span class={`pr-dot ${project ? `is-${projectState(project)}` : 'is-empty'}`} />}
+          />
           <span class="pr-head-meta" title={project?.path}>{project?.subtitle || '固定项目'}</span>
         </div>
 

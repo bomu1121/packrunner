@@ -30,6 +30,8 @@ export interface PackProject {
   presets: PackPreset[]
   distEntries: string[]
   zip: ZipInfo | null
+  sdkZip: ZipInfo | null
+  sdkState: 'not-applicable' | 'none' | 'ready' | 'stale' | 'missing' | string
   error: string
 }
 
@@ -63,6 +65,12 @@ export interface BuildResult {
   zipPath: string
   zipBytes: number
   zipEntries: number
+  sdk: {
+    path: string
+    dir: string
+    bytes: number
+    entries: number
+  } | null
   renamedFrom: string | null
   renamedTo: string | null
   removed: string[]
@@ -133,6 +141,10 @@ export interface DeployHistory {
   status: 'success' | 'failed' | 'cancelled' | 'rollback' | 'rollbackFailed' | string
   zipBytes: number
   sha256: string
+  sdkRemoteRoot?: string
+  sdkBackupPath?: string
+  sdkZipBytes?: number
+  sdkSha256?: string
   durationMs: number
   remoteRoot: string
   backupPath: string
@@ -156,6 +168,10 @@ export interface DeployResult {
   stripComponents?: number
   sha256?: string
   zipBytes?: number
+  sdkRemoteRoot?: string
+  sdkBackupPath?: string
+  sdkSha256?: string
+  sdkZipBytes?: number
   durationMs: number
   logPath: string
   log: string[]
@@ -179,6 +195,8 @@ export interface HistoryItem {
   zipPath: string
   zipBytes: number
   zipEntries: number
+  sdkPath?: string
+  sdkBytes?: number
   durationMs: number
 }
 

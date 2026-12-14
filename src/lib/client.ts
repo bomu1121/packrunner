@@ -48,6 +48,8 @@ let demoProjects: PackProject[] = [
     ],
     distEntries: ['development', 'production', 'test'],
     zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-admin-web\\dist.zip', bytes: 31614793, modifiedMs: Date.now() - 3600_000 },
+    sdkZip: null,
+    sdkState: 'not-applicable',
     error: '',
   },
   {
@@ -71,6 +73,8 @@ let demoProjects: PackProject[] = [
     ],
     distEntries: ['css', 'js', 'static', 'index.html'],
     zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-computing-web\\dist.zip', bytes: 93405832, modifiedMs: Date.now() - 7200_000 },
+    sdkZip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-computing-web\\dist-portal-auth-sdk.zip', bytes: 149471, modifiedMs: Date.now() - 7200_000 },
+    sdkState: 'ready',
     error: '',
   },
 ]
@@ -314,6 +318,7 @@ async function mockBuild(
   }
   await wait(400, signal)
   onProgress({ stage: 'done', percent: 100, message: '打包完成' })
+  const wantsSdk = project.id === 'computing' && preset.script.includes('-193')
   return {
     projectId: project.id,
     presetId: preset.id,
@@ -327,6 +332,14 @@ async function mockBuild(
     zipPath: `${project.path}\\dist.zip`,
     zipBytes: project.zip?.bytes || 31_614_793,
     zipEntries: 747,
+    sdk: wantsSdk
+      ? {
+          path: `${project.path}\\dist-portal-auth-sdk.zip`,
+          dir: `${project.path}\\dist-portal-auth-sdk`,
+          bytes: 149471,
+          entries: 8,
+        }
+      : null,
     renamedFrom: preset.outputEnv && preset.outputEnv !== preset.zipEnv ? preset.outputEnv : null,
     renamedTo: preset.outputEnv && preset.outputEnv !== preset.zipEnv ? preset.zipEnv : null,
     removed: project.layout === 'env-folders' ? ['development', 'test'] : [],
@@ -373,6 +386,10 @@ async function mockDeploy(
     status: 'success',
     zipBytes: project.zip?.bytes || 0,
     sha256: 'demo-sha256',
+    sdkRemoteRoot: project.id === 'computing' ? '/docker/site/portal-auth-sdk' : '',
+    sdkBackupPath: project.id === 'computing' ? '/docker/site/.wensu-portal-auth-sdk-backup-demo' : '',
+    sdkZipBytes: project.id === 'computing' ? project.sdkZip?.bytes || 0 : 0,
+    sdkSha256: project.id === 'computing' ? 'demo-sdk-sha256' : '',
     durationMs: Date.now() - started,
     remoteRoot: target.remoteRoot,
     backupPath: `${target.remoteRoot}.demo-backup`,
@@ -391,6 +408,10 @@ async function mockDeploy(
     stripComponents: 2,
     sha256: history.sha256,
     zipBytes: history.zipBytes,
+    sdkRemoteRoot: history.sdkRemoteRoot,
+    sdkBackupPath: history.sdkBackupPath,
+    sdkSha256: history.sdkSha256,
+    sdkZipBytes: history.sdkZipBytes,
     durationMs: history.durationMs,
     logPath: history.logPath,
     log: lines,
