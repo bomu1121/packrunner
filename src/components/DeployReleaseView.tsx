@@ -1,4 +1,5 @@
 import type { DeployHistory, DeployProgress, DeployTarget, PackProject } from '../types'
+import { deployProjectLabel, targetMatchesProject, targetMismatchText } from './deploy-project'
 import { deployStageLabel, formatBytes, formatClock, formatDuration, statusLabel } from './deploy-format'
 import { QuietLoad } from '../lib/quiet-load'
 import { SelectMenu } from './SelectMenu'
@@ -32,6 +33,8 @@ interface Props {
   preflightOk: number
   onTargetChange: (id: string) => void
   onNew: () => void
+  onDuplicate: () => void
+  onCreateProjectTarget: () => void
   onEdit: () => void
   onRefresh: () => void
   onDeploy: () => void
@@ -55,12 +58,16 @@ export function DeployReleaseView({
   preflightOk,
   onTargetChange,
   onNew,
+  onDuplicate,
+  onCreateProjectTarget,
   onEdit,
   onRefresh,
   onDeploy,
   onCancel,
   onOpenRecords,
 }: Props) {
+  const targetCompatible = targetMatchesProject(project?.id, target)
+
   return (
     <div class="pr-release-layout">
       <div class="pr-stage-main">
@@ -86,7 +93,11 @@ export function DeployReleaseView({
           <div class="pr-handoff-card is-target">
             <span>部署目标</span>
             <b>{target?.name || '未配置目标'}</b>
-            <small>{target ? `${target.username}@${target.host}:${target.port}` : '先新增一个 SSH 目标'}</small>
+            <small>
+              {target
+                ? `${target.username}@${target.host}:${target.port}${targetCompatible ? '' : ' · 项目不匹配'}`
+                : '先新增一个 SSH 目标'}
+            </small>
           </div>
         </section>
 
@@ -107,7 +118,7 @@ export function DeployReleaseView({
                 value={target?.id || ''}
                 options={targets.map((item) => ({
                   value: item.id,
-                  label: `${item.name} · ${item.username}@${item.host}`,
+                  label: `${item.name} · ${item.username}@${item.host} · ${deployProjectLabel(item.projectId)}${project?.id && !targetMatchesProject(project.id, item) ? '（不匹配）' : ''}`,
                 }))}
                 placeholder="还没有目标"
                 disabled={busy}
@@ -116,46 +127,68 @@ export function DeployReleaseView({
             </div>
             <div class="pr-target-tools">
               <button class="pr-btn" type="button" onClick={onNew} disabled={busy}>新增</button>
+              <button class="pr-btn" type="button" onClick={onDuplicate} disabled={busy || !target}>复制</button>
               <button class="pr-btn" type="button" onClick={onEdit} disabled={busy || !target}>编辑</button>
               <button class="pr-btn pr-btn-ghost" type="button" onClick={onRefresh} disabled={busy}>刷新</button>
             </div>
           </div>
 
           {target ? (
-            <div class="pr-facts">
-              <div>
-                <span>服务器</span>
-                <b>{target.username}@{target.host}:{target.port}</b>
-              </div>
-              <div>
-                <span>远端目录</span>
-                <b title={target.remoteRoot}>{target.remoteRoot}</b>
-              </div>
-              <div>
-                <span>认证</span>
-                <b>{target.auth === 'password' ? '密码（DPAPI）' : '私钥'}</b>
-              </div>
-              <div>
-                <span>ZIP 内目录</span>
-                <b>{target.zipPrefix || '自动识别'}</b>
-              </div>
-              {project?.id === 'computing' && (
+            <>
+              <div class="pr-facts">
                 <div>
-                  <span>SDK 远端目录</span>
-                  <b title={sdkSiblingRoot(target.remoteRoot)}>{sdkSiblingRoot(target.remoteRoot)}</b>
+                  <span>服务器</span>
+                  <b>{target.username}@{target.host}:{target.port}</b>
                 </div>
-              )}
-              <div class="is-wide">
-                <span>主机指纹</span>
-                <b title={target.hostKeyFingerprint}>{target.hostKeyFingerprint || '未确认'}</b>
-              </div>
-              {target.postDeployScript && (
                 <div class="is-wide">
-                  <span>发布后脚本</span>
-                  <b>{target.postDeployScript}</b>
+                  <span>远端目录</span>
+                  <b title={target.remoteRoot}>{target.remoteRoot}</b>
+                </div>
+                <div>
+                  <span>所属项目</span>
+                  <b>{target.projectId ? deployProjectLabel(target.projectId) : '未绑定（仅管理端兼容）'}</b>
+                </div>
+                <div>
+                  <span>认证</span>
+                  <b>{target.auth === 'password' ? '密码（DPAPI）' : '私钥'}</b>
+                </div>
+                <div>
+                  <span>ZIP 内目录</span>
+                  <b>{project?.id === 'computing' ? '自动识别（算力端忽略此字段）' : target.zipPrefix || '自动识别'}</b>
+                </div>
+                {project?.id === 'computing' && (
+                  <div>
+                    <span>SDK 远端目录</span>
+                    <b title={sdkSiblingRoot(target.remoteRoot)}>{sdkSiblingRoot(target.remoteRoot)}</b>
+                  </div>
+                )}
+                <div class="is-wide">
+                  <span>主机指纹</span>
+                  <b title={target.hostKeyFingerprint}>{target.hostKeyFingerprint || '未确认'}</b>
+                </div>
+                {target.postDeployScript && (
+                  <div class="is-wide">
+                    <span>发布后脚本</span>
+                    <b>{target.postDeployScript}</b>
+                  </div>
+                )}
+              </div>
+              {!targetCompatible && (
+                <div class="pr-target-warning">
+                  <p class="pr-hint is-warn">{targetMismatchText(project?.id, target)}</p>
+                  <div class="pr-target-warning-actions">
+                    <button
+                      class="pr-btn pr-btn-primary pr-btn-sm"
+                      type="button"
+                      onClick={onCreateProjectTarget}
+                      disabled={busy}
+                    >
+                      复制为{deployProjectLabel(project?.id)}目标
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
+            </>
           ) : (
             <div class="pr-empty is-compact">
               <b>还没有部署目标</b>

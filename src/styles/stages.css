@@ -251,6 +251,16 @@
 .pr-handoff-arrow { display: grid; place-items: center; color: var(--pr-ink-3); font: 14px/1 var(--pr-font); }
 
 .pr-target-card { overflow: hidden; }
+.pr-target-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--pr-line-soft);
+}
+.pr-target-warning .pr-hint { margin: 0; padding: 0; }
+.pr-target-warning-actions { display: flex; flex: none; gap: 6px; }
 .pr-target-toolbar {
   display: flex;
   align-items: flex-end;

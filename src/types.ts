@@ -86,9 +86,12 @@ export interface BuildProgress {
   message: string
 }
 
+export type DeployProjectId = 'admin' | 'computing'
+
 export interface DeployTarget {
   id: string
   name: string
+  projectId?: DeployProjectId | null
   host: string
   port: number
   username: string
@@ -106,6 +109,7 @@ export interface DeployTarget {
 export interface DeployTargetInput {
   id?: string
   name: string
+  projectId?: DeployProjectId | null
   host: string
   port: number
   username: string
@@ -118,6 +122,14 @@ export interface DeployTargetInput {
   password?: string
   privateKeyPassphrase?: string
   clearSecret?: boolean
+}
+
+export interface DeployTargetCopyInput {
+  sourceId: string
+  name: string
+  projectId?: DeployProjectId | null
+  remoteRoot: string
+  zipPrefix: string | null
 }
 
 export interface DeployProbe {

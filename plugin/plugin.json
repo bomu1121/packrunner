@@ -17,7 +17,7 @@
     "运行预设的 npm 打包脚本，实时显示构建日志",
     "可构建前清理缓存与上次产物；193 测试复用 build:test-193:clean",
     "管理端可把 production-193 / production-187 改名为 production 后打包",
-    "默认清空 dist 中其他环境，只保留本次产物并生成 dist.zip",
+    "默认清空 dist 其他环境并生成 dist.zip；算力端 193 预设同时产出 portal-auth-sdk.zip",
     "SSH 发布：SHA256 校验、主机指纹确认、备份回滚与可选发布后脚本"
   ],
   "main": "main.js",

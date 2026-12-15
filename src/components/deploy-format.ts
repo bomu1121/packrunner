@@ -41,6 +41,8 @@ export function deployStageLabel(stage: string): string {
   switch (stage) {
     case 'prepare':
       return '检查包'
+    case 'preflight':
+      return '远端预检'
     case 'connect':
       return '连接 SSH'
     case 'auth':

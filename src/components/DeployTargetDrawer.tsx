@@ -119,6 +119,20 @@ export function DeployTargetDrawer({
                 />
               </label>
               <div class="pr-field is-wide">
+                <span>所属项目</span>
+                <SelectMenu
+                  ariaLabel="所属项目"
+                  value={form.projectId}
+                  options={[
+                    { value: 'admin', label: '管理端' },
+                    { value: 'computing', label: '算力端（同步发布 SDK 包）' },
+                  ]}
+                  placeholder="未绑定（仅兼容管理端）"
+                  onChange={(value) => onUpdate('projectId', value as DeployForm['projectId'])}
+                />
+                <small>算力端目标自动识别扁平 ZIP 目录，并同步发布同级 portal-auth-sdk；不复用管理端的 ZIP 内目录。</small>
+              </div>
+              <div class="pr-field is-wide">
                 <span>认证方式</span>
                 <SelectMenu
                   ariaLabel="认证方式"
@@ -231,7 +245,8 @@ export function DeployTargetDrawer({
                 <input
                   value={form.zipPrefix}
                   onInput={(event) => onUpdate('zipPrefix', (event.currentTarget as HTMLInputElement).value)}
-                  placeholder="自动识别；多环境填 dist/production"
+                  placeholder={form.projectId === 'computing' ? '算力端自动识别扁平 dist/' : '自动识别；多环境填 dist/production'}
+                  disabled={form.projectId === 'computing'}
                 />
               </label>
               <label class="pr-field is-wide">

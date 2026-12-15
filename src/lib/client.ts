@@ -9,6 +9,7 @@ import type {
   DeployResult,
   DeployState,
   DeployTarget,
+  DeployTargetCopyInput,
   DeployTargetInput,
   PackProject,
   SavedSettings,
@@ -83,7 +84,25 @@ let demoDeployState: DeployState = {
   targets: [
     {
       id: 'demo-193',
-      name: '193 测试机',
+      name: '193 测试机（管理端）',
+      projectId: 'admin',
+      host: '192.0.2.10',
+      port: 22,
+      username: 'root',
+      auth: 'password',
+      privateKeyPath: null,
+      remoteRoot: '/docker/site/model-management',
+      zipPrefix: 'dist/test',
+      postDeployScript: null,
+      hostKeyFingerprint: 'SHA256:demo-host-key-fingerprint-not-trusted',
+      createdMs: Date.now() - 86_400_000,
+      updatedMs: Date.now() - 3_600_000,
+      hasSecret: true,
+    },
+    {
+      id: 'demo-193-computing',
+      name: '193 测试机（算力端）',
+      projectId: 'computing',
       host: '192.0.2.10',
       port: 22,
       username: 'root',
@@ -158,9 +177,11 @@ export async function readDeployState(): Promise<DeployState> {
 export async function saveDeployTarget(input: DeployTargetInput): Promise<DeployTarget> {
   if (!embedded) {
     const now = Date.now()
+    const existing = demoDeployState.targets.find((item) => item.id === input.id)
     const target: DeployTarget = {
       id: input.id || `demo-${now.toString(36)}`,
       name: input.name,
+      projectId: input.projectId || existing?.projectId || null,
       host: input.host,
       port: input.port,
       username: input.username,
@@ -170,9 +191,9 @@ export async function saveDeployTarget(input: DeployTargetInput): Promise<Deploy
       zipPrefix: input.zipPrefix,
       postDeployScript: input.postDeployScript || null,
       hostKeyFingerprint: input.hostKeyFingerprint,
-      createdMs: demoDeployState.targets.find((item) => item.id === input.id)?.createdMs || now,
+      createdMs: existing?.createdMs || now,
       updatedMs: now,
-      hasSecret: Boolean(input.password || input.privateKeyPassphrase) || demoDeployState.targets.find((item) => item.id === input.id)?.hasSecret || false,
+      hasSecret: Boolean(input.password || input.privateKeyPassphrase) || existing?.hasSecret || false,
     }
     const index = demoDeployState.targets.findIndex((item) => item.id === target.id)
     if (index >= 0) demoDeployState.targets[index] = target
@@ -180,6 +201,28 @@ export async function saveDeployTarget(input: DeployTargetInput): Promise<Deploy
     return target
   }
   return (await pane.call<DeployTarget>('deploy.run', 'saveTarget', { ...input })) as DeployTarget
+}
+
+export async function duplicateDeployTarget(input: DeployTargetCopyInput): Promise<DeployTarget> {
+  if (!embedded) {
+    const source = demoDeployState.targets.find((item) => item.id === input.sourceId)
+    if (!source) throw new Error(`源部署目标不存在：${input.sourceId}`)
+    const now = Date.now()
+    const projectId = input.projectId ?? source.projectId ?? null
+    const copy: DeployTarget = {
+      ...source,
+      id: `demo-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      name: input.name || `${source.name} 副本`,
+      projectId,
+      remoteRoot: input.remoteRoot || source.remoteRoot,
+      zipPrefix: projectId === 'computing' ? null : input.zipPrefix,
+      createdMs: now,
+      updatedMs: now,
+    }
+    demoDeployState.targets.push(copy)
+    return copy
+  }
+  return (await pane.call<DeployTarget>('deploy.run', 'duplicateTarget', { ...input })) as DeployTarget
 }
 
 export async function deleteDeployTarget(id: string): Promise<void> {

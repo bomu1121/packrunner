@@ -4,6 +4,14 @@ import { ConfirmDialog, type ConfirmRequest } from './ConfirmDialog'
 import { DeployRecordsView } from './DeployRecordsView'
 import { DeployReleaseView } from './DeployReleaseView'
 import { DeployTargetDrawer } from './DeployTargetDrawer'
+import {
+  asDeployProjectId,
+  copiedTargetName,
+  defaultRemoteRootForProject,
+  deployProjectLabel,
+  targetMatchesProject,
+  targetMismatchText,
+} from './deploy-project'
 import { deployStageLabel, formatBytes, formatClock } from './deploy-format'
 import { EMPTY_FORM, formFromTarget, targetInput, type DeployForm } from './deploy-form'
 import type {
@@ -85,10 +93,15 @@ export function DeployPanel({
   const consoleRef = useRef<HTMLDivElement | null>(null)
   const firstFieldRef = useRef<HTMLInputElement | null>(null)
   const clearSignalRef = useRef(clearLogsSignal)
+  const lastProjectIdRef = useRef<string | undefined>(project?.id)
 
   const target = useMemo(
-    () => state.targets.find((item) => item.id === targetId) || state.targets[0],
-    [state.targets, targetId],
+    () => {
+      const selected = state.targets.find((item) => item.id === targetId)
+      if (selected) return selected
+      return state.targets.find((item) => targetMatchesProject(project?.id, item)) || state.targets[0]
+    },
+    [project?.id, state.targets, targetId],
   )
   const projectDeployHistory = state.history.filter((item) => item.projectId === project?.id)
   const projectBuildHistory = buildHistory.filter((item) => item.projectId === project?.id)
@@ -97,20 +110,17 @@ export function DeployPanel({
   const percent = Math.max(0, Math.min(100, progress.percent || 0))
   const sdkRequired = project?.id === 'computing'
   const sdkReady = project?.sdkState === 'ready'
-  const canDeploy = Boolean(
-    project?.exists
-    && project.zip
-    && target
-    && !busy
-    && !disabled
-    && (!sdkRequired || sdkReady),
-  )
+  const targetCompatible = targetMatchesProject(project?.id, target)
   const builtFiles = result && project && result.projectId === project.id ? result.zipEntries : null
   const preflight = [
     {
-      label: '产物已就绪',
-      detail: project?.zip ? `${formatBytes(project.zip.bytes)} · ${formatClock(project.zip.modifiedMs)}` : '需要先生成 dist.zip',
-      ok: Boolean(project?.zip),
+      label: '项目与主包已就绪',
+      detail: !project?.exists
+        ? '项目目录不存在，请先在准备站检查固定路径'
+        : project.zip
+          ? `${formatBytes(project.zip.bytes)} · ${formatClock(project.zip.modifiedMs)}`
+          : '需要先生成 dist.zip',
+      ok: Boolean(project?.exists && project.zip),
     },
     ...(sdkRequired
       ? [{
@@ -127,6 +137,17 @@ export function DeployPanel({
       ok: Boolean(target),
     },
     {
+      label: '目标所属项目匹配',
+      detail: target
+        ? targetCompatible
+          ? target.projectId
+            ? `${deployProjectLabel(target.projectId)}目标`
+            : '旧目标未绑定，按管理端兼容'
+          : targetMismatchText(project?.id, target)
+        : '选择或新增匹配当前项目的目标',
+      ok: Boolean(target) && targetCompatible,
+    },
+    {
       label: '主机指纹已保存',
       detail: target?.hostKeyFingerprint ? 'SHA256 指纹已绑定' : '点击读取主机指纹后保存',
       ok: Boolean(target?.hostKeyFingerprint),
@@ -138,6 +159,7 @@ export function DeployPanel({
     },
   ]
   const preflightOk = preflight.filter((item) => item.ok).length
+  const canDeploy = Boolean(!busy && !disabled && preflightOk === preflight.length)
 
   useEffect(() => {
     void refresh()
@@ -149,8 +171,18 @@ export function DeployPanel({
   }, [logs.length])
 
   useEffect(() => {
-    if (!targetId && state.targets[0]) setTargetId(state.targets[0].id)
-  }, [state.targets, targetId])
+    const projectChanged = lastProjectIdRef.current !== project?.id
+    lastProjectIdRef.current = project?.id
+    if (!state.targets.length) {
+      if (targetId) setTargetId('')
+      return
+    }
+    const selected = state.targets.find((item) => item.id === targetId)
+    if (selected && !projectChanged) return
+    const compatible = state.targets.find((item) => targetMatchesProject(project?.id, item))
+    const nextId = compatible?.id || selected?.id || state.targets[0]?.id || ''
+    if (nextId !== targetId) setTargetId(nextId)
+  }, [project?.id, state.targets, targetId])
 
   useEffect(() => {
     onStateChange(state)
@@ -193,7 +225,11 @@ export function DeployPanel({
     try {
       const next = await client.readDeployState()
       setState(next)
-      setTargetId((current) => next.targets.some((item) => item.id === current) ? current : next.targets[0]?.id || '')
+      setTargetId((current) => {
+        if (next.targets.some((item) => item.id === current)) return current
+        const compatible = next.targets.find((item) => targetMatchesProject(project?.id, item))
+        return compatible?.id || next.targets[0]?.id || ''
+      })
     } catch (cause) {
       setError(errorText(cause))
     } finally {
@@ -202,8 +238,15 @@ export function DeployPanel({
   }
 
   function openNew(): void {
+    const defaultProjectId: DeployForm['projectId'] =
+      project?.id === 'computing' ? 'computing' : project?.id === 'admin' ? 'admin' : ''
     setEditing(true)
-    setForm({ ...EMPTY_FORM })
+    setForm({
+      ...EMPTY_FORM,
+      projectId: defaultProjectId,
+      remoteRoot: defaultRemoteRootForProject(defaultProjectId),
+      zipPrefix: defaultProjectId === 'admin' ? 'dist/test' : '',
+    })
     setError('')
   }
 
@@ -259,6 +302,60 @@ export function DeployPanel({
       await refresh()
       setNotice(`已保存 ${saved.name}`)
       window.setTimeout(() => setNotice(''), 2200)
+    } catch (cause) {
+      setError(errorText(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function duplicateTarget(): Promise<void> {
+    if (!target || busy) return
+    setSaving(true)
+    setError('')
+    try {
+      const duplicateProjectId = asDeployProjectId(target.projectId) ?? asDeployProjectId(project?.id)
+      const duplicateName = copiedTargetName(target.name, duplicateProjectId)
+      const copy = await client.duplicateDeployTarget({
+        sourceId: target.id,
+        name: duplicateName,
+        projectId: duplicateProjectId,
+        remoteRoot: targetMatchesProject(duplicateProjectId ?? undefined, target)
+          ? target.remoteRoot
+          : defaultRemoteRootForProject(duplicateProjectId),
+        zipPrefix: duplicateProjectId === 'computing' ? null : target.zipPrefix,
+      })
+      await refresh()
+      setTargetId(copy.id)
+      openEdit(copy)
+      setNotice('已复制目标，请核对所属项目和远端目录后保存')
+      window.setTimeout(() => setNotice(''), 2600)
+    } catch (cause) {
+      setError(errorText(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function duplicateForCurrentProject(): Promise<void> {
+    if (!project || !target || busy) return
+    setSaving(true)
+    setError('')
+    try {
+      const copy = await client.duplicateDeployTarget({
+        sourceId: target.id,
+        name: copiedTargetName(target.name, project.id),
+        projectId: project.id === 'computing' ? 'computing' : 'admin',
+        remoteRoot: targetMatchesProject(project.id, target)
+          ? target.remoteRoot
+          : defaultRemoteRootForProject(project.id),
+        zipPrefix: project.id === 'computing' ? null : target.zipPrefix,
+      })
+      await refresh()
+      setTargetId(copy.id)
+      openEdit(copy)
+      setNotice(`已创建${deployProjectLabel(project.id)}目标，确认远端目录后保存`)
+      window.setTimeout(() => setNotice(''), 2600)
     } catch (cause) {
       setError(errorText(cause))
     } finally {
@@ -423,6 +520,8 @@ export function DeployPanel({
           preflightOk={preflightOk}
           onTargetChange={setTargetId}
           onNew={openNew}
+          onDuplicate={() => void duplicateTarget()}
+          onCreateProjectTarget={() => void duplicateForCurrentProject()}
           onEdit={() => target && openEdit(target)}
           onRefresh={() => void refresh()}
           onDeploy={() => void deploy()}

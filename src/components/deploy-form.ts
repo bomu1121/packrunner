@@ -1,8 +1,9 @@
-import type { DeployTarget, DeployTargetInput } from '../types'
+import type { DeployProjectId, DeployTarget, DeployTargetInput } from '../types'
 
 export interface DeployForm {
   id: string
   name: string
+  projectId: DeployProjectId | ''
   host: string
   port: string
   username: string
@@ -19,6 +20,7 @@ export interface DeployForm {
 export const EMPTY_FORM: DeployForm = {
   id: '',
   name: '',
+  projectId: '',
   host: '',
   port: '22',
   username: 'root',
@@ -37,6 +39,7 @@ export function formFromTarget(target?: DeployTarget | null): DeployForm {
   return {
     id: target.id,
     name: target.name,
+    projectId: target.projectId === 'admin' || target.projectId === 'computing' ? target.projectId : '',
     host: target.host,
     port: String(target.port),
     username: target.username,
@@ -55,13 +58,14 @@ export function targetInput(form: DeployForm): DeployTargetInput {
   return {
     id: form.id || undefined,
     name: form.name.trim(),
+    projectId: form.projectId || undefined,
     host: form.host.trim(),
     port: Number(form.port) || 22,
     username: form.username.trim(),
     auth: form.auth,
     privateKeyPath: form.auth === 'key' ? form.privateKeyPath.trim() : undefined,
     remoteRoot: form.remoteRoot.trim(),
-    zipPrefix: form.zipPrefix.trim() || null,
+    zipPrefix: form.projectId === 'computing' ? null : form.zipPrefix.trim() || null,
     postDeployScript: form.postDeployScript.trim() || undefined,
     hostKeyFingerprint: form.hostKeyFingerprint.trim(),
     password: form.password || undefined,
