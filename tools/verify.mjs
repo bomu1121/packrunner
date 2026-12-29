@@ -20,10 +20,19 @@ assert(manifest.version === pkg.version, `plugin.json version ${manifest.version
 assert(/^[a-z0-9][a-z0-9._-]{1,63}$/.test(manifest.id), `plugin.json id is invalid: ${manifest.id}`)
 assert(manifest.apiVersion === 2, 'plugin.json apiVersion must be 2')
 assert(manifest.main === 'main.js', 'plugin.json main must be main.js')
+assert(Array.isArray(manifest.features) && manifest.features.length <= 8, 'plugin.json features must have at most 8 entries')
+for (const feature of manifest.features || []) {
+  assert(
+    typeof feature === 'string' && feature.trim().length > 0 && feature.length <= 120,
+    'each plugin.json feature must be 1-120 characters',
+  )
+}
 assert(fs.existsSync(path.join(pluginDir, 'main.js')), 'plugin/main.js is missing')
 assert(Array.isArray(manifest.panels) && manifest.panels.length > 0, 'plugin.json must declare at least one panel')
 for (const panel of manifest.panels) {
   assert(panel.context === 'workbench', `panel ${panel.id} context must be workbench`)
+  assert(panel.width >= 480 && panel.width <= 1800, `panel ${panel.id} width out of range`)
+  assert(panel.height >= 320 && panel.height <= 1200, `panel ${panel.id} height out of range`)
   assert(panel.local === 'index.html', `panel ${panel.id} local must be index.html`)
   assert(Array.isArray(panel.capabilities), `panel ${panel.id} capabilities must be an array`)
   if (panel.devPaneUrl) {
