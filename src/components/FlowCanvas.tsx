@@ -222,15 +222,18 @@ export function FlowCanvas({
     }
     function onWheel(event: WheelEvent): void {
       event.preventDefault()
+      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element!.clientHeight : 1
+      const deltaX = event.deltaX * factor
+      const deltaY = event.deltaY * factor
       if (event.ctrlKey || event.metaKey) {
         const rect = element!.getBoundingClientRect()
-        zoomAt(event.deltaY < 0 ? 1.1 : 0.9, event.clientX - rect.left, event.clientY - rect.top)
+        zoomAt(deltaY < 0 ? 1.1 : 0.9, event.clientX - rect.left, event.clientY - rect.top)
         return
       }
       setView((current) => ({
         ...current,
-        x: current.x - event.deltaX,
-        y: current.y - event.deltaY,
+        x: current.x - deltaX,
+        y: current.y - deltaY,
         auto: false,
       }))
     }

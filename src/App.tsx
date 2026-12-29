@@ -116,6 +116,9 @@ export function App() {
   const [booted, setBooted] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const consoleRef = useRef<HTMLDivElement | null>(null)
+  const consoleStickRef = useRef(true)
+  const consoleViewKeyRef = useRef('')
+  const flowTabsRef = useRef<HTMLDivElement | null>(null)
   const pauseResolverRef = useRef<((cont: boolean) => void) | null>(null)
   const chainAbortRef = useRef(false)
   const modulesPopRef = useRef<HTMLDivElement | null>(null)
@@ -303,8 +306,29 @@ export function App() {
 
   useEffect(() => {
     const element = consoleRef.current
-    if (element) element.scrollTop = element.scrollHeight
+    if (!element) return
+    const viewKey = `${dockTab}:${dockOpen}`
+    if (consoleViewKeyRef.current !== viewKey) {
+      consoleViewKeyRef.current = viewKey
+      consoleStickRef.current = true
+    }
+    if (consoleStickRef.current) element.scrollTop = element.scrollHeight
   }, [logs.length, deploy.logs.length, dockTab, dockOpen])
+
+  useEffect(() => {
+    const element = flowTabsRef.current
+    if (!element) return
+    const el = element
+    function onWheel(event: WheelEvent): void {
+      if (el.scrollWidth <= el.clientWidth + 1) return
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      event.preventDefault()
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
+      el.scrollLeft += delta
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
 
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 760px)')
@@ -634,6 +658,11 @@ export function App() {
     else deploy.clearLogs()
   }
 
+  function onConsoleScroll(event: Event): void {
+    const element = event.currentTarget as HTMLDivElement
+    consoleStickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
+  }
+
   return (
     <main class="pr-shell">
       <header class="pr-head">
@@ -689,7 +718,7 @@ export function App() {
       </header>
 
       <div class="pr-flowbar">
-        <div class="pr-flow-tabs" role="tablist" aria-label="定制流">
+        <div ref={flowTabsRef} class="pr-flow-tabs" role="tablist" aria-label="定制流">
           <span class="pr-flow-label">定制流</span>
           {flowList.map((item) => (
             <button
@@ -942,7 +971,7 @@ export function App() {
           </div>
         </header>
         {dockOpen && (
-          <div class="pr-console" ref={consoleRef} aria-live="polite">
+          <div class="pr-console" ref={consoleRef} aria-live="polite" onScroll={onConsoleScroll}>
             {activeLogs.length === 0 ? (
               <div class="pr-console-empty">
                 {dockTab === 'build'

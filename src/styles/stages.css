@@ -198,6 +198,7 @@
   align-items: center;
   gap: 3px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
 }
 
@@ -1043,7 +1044,9 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 2px 14px 18px;
+  scrollbar-gutter: stable;
 }
 
 .pr-insp-branch {
@@ -1492,12 +1495,14 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 8px 12px 10px;
   background: var(--pr-term-bg);
   color: var(--pr-term-ink);
   font-family: var(--pr-mono);
   font-size: var(--pr-fs-xs);
   line-height: 1.65;
+  scrollbar-gutter: stable;
 }
 
 .pr-console-empty {
@@ -1604,7 +1609,9 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 18px 18px;
+  scrollbar-gutter: stable;
 }
 
 .pr-kicker {

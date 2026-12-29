@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'preact/hooks'
 import type { JSX } from 'preact'
 import type {
   BranchList,
@@ -184,6 +185,11 @@ export function Inspector({
   onDeploy,
   onOpenTargetDrawer,
 }: Props) {
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.scrollTop = 0
+  }, [module])
+
   const Icon = ICONS[module]
   const latestDeploy = deploy.latestDeploy
   const target = deploy.target
@@ -765,7 +771,7 @@ export function Inspector({
           <IconClose />
         </button>
       </header>
-      <div class="pr-insp-body">{renderBody()}</div>
+      <div class="pr-insp-body" ref={bodyRef}>{renderBody()}</div>
     </aside>
   )
 }
