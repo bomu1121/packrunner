@@ -8,6 +8,7 @@ import { RecordsDrawer } from './components/RecordsDrawer'
 import { DeployTargetDrawer } from './components/DeployTargetDrawer'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { SelectMenu } from './components/SelectMenu'
+import { ProductionPanel } from './components/ProductionPanel'
 import { deployStageLabel, formatBytes } from './components/deploy-format'
 import {
   IconBlocks,
@@ -18,6 +19,7 @@ import {
   IconPackage,
   IconPlay,
   IconRefresh,
+  IconShield,
   IconStop,
   IconX,
 } from './components/icons'
@@ -34,6 +36,8 @@ import type {
   PackPreset,
   PackProject,
 } from './types'
+
+type WorkbenchMode = 'workbench' | 'production'
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -84,6 +88,8 @@ function projectState(project: PackProject): 'ready' | 'dirty' | 'empty' | 'miss
 }
 
 export function App() {
+  const [mode, setMode] = useState<WorkbenchMode>('workbench')
+  const [productionBusy, setProductionBusy] = useState(false)
   const [theme, setTheme] = useState<PaneTheme | null>(null)
   const [active, setActive] = useState(true)
   const [projects, setProjects] = useState<PackProject[]>([])
@@ -168,6 +174,7 @@ export function App() {
   const shownError = error || deploy.error
   const shownNotice = notice || deploy.notice
   const activeBreakpoints = Number(prefs.beforeBuild) + Number(prefs.beforeDeploy)
+  const modeLocked = busy || productionBusy || branchBusy || chainRunning || Boolean(pausedAt)
 
   const command = preset
     ? preclean && preset.cleanScript
@@ -360,7 +367,7 @@ export function App() {
     function onKeydown(event: KeyboardEvent): void {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault()
-        if (!running && !deployRef.current.running && !chainRunning && !chainAbortRef.current && !pausedAt) void startBuild()
+        if (mode === 'workbench' && !running && !deployRef.current.running && !chainRunning && !chainAbortRef.current && !pausedAt) void startBuild()
       }
     }
     window.addEventListener('keydown', onKeydown)
@@ -398,6 +405,14 @@ export function App() {
     }
     await deploy.refresh()
     flashNotice('状态已刷新')
+  }
+
+  function switchMode(next: WorkbenchMode): void {
+    if (next === mode || modeLocked) return
+    setMode(next)
+    setRecordsOpen(false)
+    setModulesOpen(false)
+    if (next === 'workbench') void refresh()
   }
 
   function selectProject(id: string): void {
@@ -665,48 +680,88 @@ export function App() {
 
   return (
     <main class="pr-shell">
-      <header class="pr-head">
+      <header class={`pr-head${mode === 'production' ? ' is-production' : ''}`}>
         <div class="pr-brand">
           <span class="pr-mark"><IconPackage /></span>
           <b>打包台</b>
         </div>
 
         <div class="pr-head-project">
-          <SelectMenu
-            className="pr-project-switch"
-            ariaLabel="切换项目"
-            value={project?.id || ''}
-            options={projects.map((item) => ({ value: item.id, label: item.name }))}
-            placeholder="读取项目…"
-            disabled={busy || chainRunning || Boolean(pausedAt)}
-            onChange={selectProject}
-            leading={<span class={`pr-dot ${project ? `is-${projectState(project)}` : 'is-empty'}`} />}
-          />
-          <span class="pr-head-meta" title={project?.path}>{project?.subtitle || '固定项目'}</span>
+          <div class="pr-mode-switch" role="group" aria-label="工作模式">
+            <button
+              type="button"
+              class={mode === 'workbench' ? 'is-active' : ''}
+              aria-pressed={mode === 'workbench'}
+              aria-label="工作台"
+              title="日常打包与测试发布"
+              disabled={modeLocked}
+              onClick={() => switchMode('workbench')}
+            >
+              <IconBlocks />
+              <span>工作台</span>
+            </button>
+            <button
+              type="button"
+              class={mode === 'production' ? 'is-active' : ''}
+              aria-pressed={mode === 'production'}
+              aria-label="正式发布"
+              title="193 正式环境发布"
+              disabled={modeLocked}
+              onClick={() => switchMode('production')}
+            >
+              <IconShield />
+              <span>正式发布</span>
+            </button>
+          </div>
+          {mode === 'workbench' ? (
+            <>
+              <SelectMenu
+                className="pr-project-switch"
+                ariaLabel="切换项目"
+                value={project?.id || ''}
+                options={projects.map((item) => ({ value: item.id, label: item.name }))}
+                placeholder="读取项目…"
+                disabled={busy || chainRunning || Boolean(pausedAt)}
+                onChange={selectProject}
+                leading={<span class={`pr-dot ${project ? `is-${projectState(project)}` : 'is-empty'}`} />}
+              />
+              <span class="pr-head-meta" title={project?.path}>{project?.subtitle || '固定项目'}</span>
+            </>
+          ) : (
+            <span class="pr-prod-head-env">
+              <span class="pr-prod-head-env-item"><IconBranch /><code>develop</code></span>
+              <span class="pr-prod-head-env-item"><code>10.10.48.193</code></span>
+              <span class="pr-prod-head-env-item"><code>20122 / 20222</code></span>
+            </span>
+          )}
         </div>
 
         <div class="pr-head-right">
-          {project && (
+          {mode === 'workbench' && project && (
             <span class="pr-head-branch" title={`${project.branch || '无分支'}${dirtyCount > 0 ? ` · ${dirtyCount} 个未提交改动` : ''}`}>
               <IconBranch />
               <code>{project.branch || '—'}</code>
               {dirtyCount > 0 && <i class="pr-dirty-dot" aria-hidden="true" />}
             </span>
           )}
-          <button
-            class="pr-btn pr-btn-ghost"
-            type="button"
-            aria-label="运行记录"
-            title="运行记录"
-            onClick={() => setRecordsOpen(true)}
-          >
-            <IconHistory />
-            <span>记录</span>
-            <em class="pr-head-count">{recordCount}</em>
-          </button>
-          <button class="pr-icon-btn" type="button" aria-label="刷新状态" title="刷新状态" onClick={() => void refresh()} disabled={busy}>
-            <IconRefresh />
-          </button>
+          {mode === 'workbench' && (
+            <>
+              <button
+                class="pr-btn pr-btn-ghost"
+                type="button"
+                aria-label="运行记录"
+                title="运行记录"
+                onClick={() => setRecordsOpen(true)}
+              >
+                <IconHistory />
+                <span>记录</span>
+                <em class="pr-head-count">{recordCount}</em>
+              </button>
+              <button class="pr-icon-btn" type="button" aria-label="刷新状态" title="刷新状态" onClick={() => void refresh()} disabled={busy}>
+                <IconRefresh />
+              </button>
+            </>
+          )}
           <span
             class={`pr-conn${client.embedded ? ' is-live' : ''}`}
             title={`${theme?.theme || 'neutral'} / ${theme?.mode || 'light'}`}
@@ -717,6 +772,8 @@ export function App() {
         </div>
       </header>
 
+      {mode === 'workbench' ? (
+        <>
       <div class="pr-flowbar">
         <div ref={flowTabsRef} class="pr-flow-tabs" role="tablist" aria-label="定制流">
           <span class="pr-flow-label">定制流</span>
@@ -1019,6 +1076,10 @@ export function App() {
         onCancel={() => deploy.setConfirmRequest(null)}
         onConfirm={deploy.runConfirm}
       />
+        </>
+      ) : (
+        <ProductionPanel onBusyChange={setProductionBusy} />
+      )}
     </main>
   )
 }

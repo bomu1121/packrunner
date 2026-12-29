@@ -231,3 +231,58 @@ export interface SavedSettings {
   openWhenDone?: boolean
   flowPrefs?: Record<string, FlowPrefs>
 }
+
+export type ProductionProjectId = DeployProjectId
+
+export type ProductionPhase =
+  | 'idle'
+  | 'editing'
+  | 'gate-ready'
+  | 'gate-open'
+  | 'deploying'
+  | 'waiting-confirm'
+  | 'failed'
+  | 'cancelled'
+  | 'completed'
+  | 'restored'
+
+export interface ProductionStepState {
+  projectId: string
+  port: number
+  status: 'pending' | 'running' | 'success' | 'failed' | 'cancelled' | string
+  sha256: string
+  sdkSha256: string
+  error: string
+  startedMs: number | null
+  finishedMs: number | null
+}
+
+export interface ProductionReleaseState {
+  sessionId: string
+  phase: ProductionPhase | string
+  selectedProjects: string[]
+  attemptedProjects: string[]
+  steps: ProductionStepState[]
+  gatePrepared: boolean
+  gateClosed: boolean
+  gateSaved: boolean
+  gateValid: boolean
+  gateOpen: boolean
+  gateJson: Record<string, unknown>
+  gateBackupDir: string
+  activeRequestId: string
+  lastError: string
+  logs: string[]
+  confirmedAtMs: number | null
+  completedAtMs: number | null
+  updatedMs: number
+}
+
+export interface ProductionGateFields {
+  documentTitle: string
+  title: string
+  greeting: string
+  noticeText: string
+  startTime: string
+  endTime: string
+}

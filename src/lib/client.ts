@@ -1,4 +1,20 @@
 import { createPaneClient } from './wensu-pane'
+import {
+  PRODUCTION_HOST,
+  PRODUCTION_PORTS,
+  PRODUCTION_PROJECTS,
+  PRODUCTION_REMOTE_ROOTS,
+  emptyProductionReleaseState,
+  extractGateFields,
+  gateFieldsComplete,
+  mergeGateFields,
+  productionArtifactValidation,
+  productionProjectLabel,
+  productionProjectOrdered,
+  productionReadyToConfirm,
+  productionSteps,
+  productionTargetIssue,
+} from './production'
 import type {
   BranchList,
   BuildProgress,
@@ -12,6 +28,10 @@ import type {
   DeployTargetCopyInput,
   DeployTargetInput,
   PackProject,
+  ProductionGateFields,
+  ProductionProjectId,
+  ProductionReleaseState,
+  ProductionStepState,
   SavedSettings,
 } from '../types'
 
@@ -37,7 +57,7 @@ let demoProjects: PackProject[] = [
     nodeReady: true,
     layout: 'env-folders',
     exists: true,
-    branch: 'buy_product/feature/home-metrics-compute',
+    branch: 'develop',
     commit: 'd2e4b96',
     dirty: true,
     dirtyFiles: 8,
@@ -63,7 +83,7 @@ let demoProjects: PackProject[] = [
     nodeReady: true,
     layout: 'flat',
     exists: true,
-    branch: 'datagroup/deploy_test',
+    branch: 'develop',
     commit: '95b94f0b',
     dirty: false,
     dirtyFiles: 0,
@@ -89,12 +109,13 @@ let demoProjects: PackProject[] = [
     nodeReady: true,
     layout: 'flat',
     exists: true,
-    branch: 'deploy_test',
+    branch: 'develop',
     commit: 'b51ae1c',
     dirty: false,
     dirtyFiles: 0,
     presets: [
       { id: 'test-193', label: '193 测试 (test)', script: 'build:test', cleanScript: null, outputEnv: null, zipEnv: 'dist', note: '目前只发布 193 环境；npm run build:test 扁平输出到 dist/。' },
+      { id: 'prod-193', label: '193 生产 (production-193)', script: 'build:prod-193', cleanScript: null, outputEnv: null, zipEnv: 'dist', note: '正式环境固定使用 develop 分支与 build:prod-193 预设。' },
     ],
     distEntries: ['assets', 'index.html', 'logo.png'],
     zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-portal\\dist.zip', bytes: 41422542, modifiedMs: Date.now() - 1800_000 },
@@ -158,9 +179,52 @@ let demoDeployState: DeployState = {
       updatedMs: Date.now() - 3_600_000,
       hasSecret: true,
     },
+    ...PRODUCTION_PROJECTS.flatMap((projectId) =>
+      PRODUCTION_PORTS.map((port): DeployTarget => ({
+        id: `demo-prod-${projectId}-${port}`,
+        name: `193 正式（${productionProjectLabel(projectId)} · ${port}）`,
+        projectId,
+        host: PRODUCTION_HOST,
+        port,
+        username: 'root',
+        auth: 'password',
+        privateKeyPath: null,
+        remoteRoot: PRODUCTION_REMOTE_ROOTS[projectId],
+        zipPrefix: projectId === 'admin' ? 'dist/production' : null,
+        postDeployScript: null,
+        hostKeyFingerprint: 'SHA256:demo-production-host-key-not-real',
+        createdMs: Date.now() - 86_400_000,
+        updatedMs: Date.now() - 3_600_000,
+        hasSecret: true,
+      })),
+    ),
   ],
   history: [],
 }
+
+const DEMO_ORIGINAL_GATE: Record<string, unknown> = {
+  page: {
+    documentTitle: '教育算力共享服务平台',
+    title: '正式环境维护中',
+    greeting: '您好',
+    noticeText: '平台正在进行正式环境升级，请稍后再试。',
+    schedule: {
+      startTime: '2026-12-29 22:00',
+      endTime: '2026-12-29 23:00',
+    },
+  },
+  meta: {
+    revision: 'demo-original',
+  },
+}
+
+let demoProductionState: ProductionReleaseState = emptyProductionReleaseState()
+let demoProductionOriginalGate: { json: Record<string, unknown>; enabled: boolean } = {
+  json: DEMO_ORIGINAL_GATE,
+  enabled: true,
+}
+let demoProductionRunController: AbortController | null = null
+let demoProductionRequestId = ''
 
 export async function readProjects(): Promise<PackProject[]> {
   if (!embedded) return demoProjects
@@ -491,4 +555,410 @@ async function mockDeploy(
     logPath: history.logPath,
     log: lines,
   }
+}
+
+const PRODUCTION_LOG_LIMIT = 400
+
+function trimProductionLogs(state: Pick<ProductionReleaseState, 'logs'>): void {
+  if (state.logs.length <= PRODUCTION_LOG_LIMIT) return
+  state.logs.splice(0, state.logs.length - PRODUCTION_LOG_LIMIT)
+}
+
+function demoToken(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+function demoDigest(seed: string): string {
+  let state = 2166136261
+  for (let index = 0; index < seed.length; index += 1) {
+    state ^= seed.charCodeAt(index)
+    state = Math.imul(state, 16777619) >>> 0
+  }
+  let out = ''
+  for (let index = 0; index < 16; index += 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    out += state.toString(16).padStart(8, '0')
+  }
+  return out.slice(0, 64)
+}
+
+function demoProductionBusy(): boolean {
+  return demoProductionRunController !== null || demoProductionState.phase === 'deploying'
+}
+
+async function mockPrepareProductionGate(): Promise<ProductionReleaseState> {
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行，不能重新准备门禁。')
+  if (!['idle', 'restored', 'completed'].includes(demoProductionState.phase)) {
+    throw new Error('当前正式发布链路尚未结束；请先完成最终确认解除门禁，或恢复门禁备份。')
+  }
+  await wait(240, new AbortController().signal)
+  const sessionId = demoToken('demo').replace(/[^a-z0-9]/gi, '')
+  const gateJson = structuredClone(DEMO_ORIGINAL_GATE)
+  const next = emptyProductionReleaseState()
+  next.sessionId = sessionId
+  next.phase = 'editing'
+  next.selectedProjects = [...PRODUCTION_PROJECTS]
+  next.gatePrepared = true
+  next.gateClosed = true
+  next.gateValid = gateFieldsComplete(extractGateFields(gateJson))
+  next.gateJson = gateJson
+  next.gateBackupDir = `D:\\Develop\\packrunner-demo\\gate-backups\\${sessionId}`
+  next.logs.push(`已备份两端原始门禁并关闭 ${PRODUCTION_HOST} 门禁，等待编辑门禁信息。`)
+  next.updatedMs = Date.now()
+  demoProductionOriginalGate = { json: structuredClone(gateJson), enabled: true }
+  demoProductionState = next
+  return structuredClone(demoProductionState)
+}
+
+function mockSaveProductionGate(fields: ProductionGateFields): ProductionReleaseState {
+  const state = demoProductionState
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行，不能编辑门禁信息。')
+  if (!state.gatePrepared || !state.sessionId) throw new Error('请先准备门禁并完成两端备份。')
+  if (state.gateOpen) throw new Error('门禁仍处于开启状态，不能编辑门禁 JSON；请先恢复备份或完成解除。')
+  if (!['editing', 'gate-ready'].includes(state.phase)) throw new Error('当前阶段不能编辑门禁信息。')
+  const merged = mergeGateFields(demoProductionOriginalGate.json, fields)
+  state.gateJson = merged
+  state.gateValid = gateFieldsComplete(extractGateFields(merged))
+  state.gateSaved = true
+  state.gateClosed = true
+  state.lastError = ''
+  state.phase = state.gateValid ? 'gate-ready' : 'editing'
+  state.logs.push(
+    state.gateValid
+      ? '门禁 JSON 已保存到两端；必填字段完整，可以开启门禁。'
+      : '门禁草稿已保存到两端；必填字段尚未完整，不能开启门禁。',
+  )
+  trimProductionLogs(state)
+  state.updatedMs = Date.now()
+  return structuredClone(state)
+}
+
+function mockOpenProductionGate(): ProductionReleaseState {
+  const state = demoProductionState
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行，不能切换门禁。')
+  if (!state.gatePrepared || !state.gateSaved) throw new Error('请先保存完整的门禁信息，再开启门禁。')
+  if (!state.gateValid) throw new Error('门禁信息必填字段尚未完整，不能开启门禁。')
+  if (state.gateOpen || state.phase === 'gate-open') throw new Error('门禁已经开启。')
+  if (state.phase !== 'gate-ready') throw new Error('当前阶段不能开启门禁；请先保存完整的门禁信息。')
+  state.gateOpen = true
+  state.gateClosed = false
+  state.phase = 'gate-open'
+  state.lastError = ''
+  state.logs.push(
+    `已在 ${PRODUCTION_HOST}:${PRODUCTION_PORTS.join(' / ')} 开启门禁，可以开始正式发布。`,
+  )
+  trimProductionLogs(state)
+  state.updatedMs = Date.now()
+  return structuredClone(state)
+}
+
+function mockRestoreProductionGate(): ProductionReleaseState {
+  const state = demoProductionState
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行，不能恢复门禁备份。')
+  if (!state.gatePrepared || !state.sessionId) throw new Error('当前没有可恢复的门禁备份。')
+  state.phase = 'restored'
+  state.selectedProjects = []
+  state.attemptedProjects = []
+  state.steps = productionSteps()
+  state.gatePrepared = false
+  state.gateClosed = false
+  state.gateSaved = false
+  state.gateValid = false
+  state.gateOpen = false
+  state.gateJson = {}
+  state.activeRequestId = ''
+  state.lastError = ''
+  state.confirmedAtMs = null
+  state.completedAtMs = null
+  state.logs.push('已恢复两端原始门禁 JSON 与原始 enabled 状态。')
+  trimProductionLogs(state)
+  state.updatedMs = Date.now()
+  return structuredClone(state)
+}
+
+function mockConfirmProductionUnlock(): ProductionReleaseState {
+  const state = demoProductionState
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行，不能解除门禁。')
+  if (state.phase !== 'waiting-confirm') {
+    throw new Error('只有全部已尝试项目的步骤成功后，才能最终确认解除门禁。')
+  }
+  if (!state.gatePrepared || !state.gateOpen || !state.gateValid) {
+    throw new Error('当前门禁状态不允许解除。')
+  }
+  if (!productionReadyToConfirm(state)) {
+    throw new Error('仍有已尝试项目的步骤未成功，不能解除门禁。')
+  }
+  const now = Date.now()
+  state.phase = 'completed'
+  state.gateOpen = false
+  state.gateClosed = true
+  state.activeRequestId = ''
+  state.lastError = ''
+  state.confirmedAtMs = now
+  state.completedAtMs = now
+  state.logs.push(`用户已最终确认，解除 ${PRODUCTION_HOST} 两端门禁，本次正式环境部署结束。`)
+  trimProductionLogs(state)
+  state.updatedMs = now
+  return structuredClone(state)
+}
+
+async function mockProductionRun(
+  params: Record<string, unknown>,
+  onProgress: (progress: DeployProgress) => void,
+  signal: AbortSignal,
+  resend: boolean,
+): Promise<ProductionReleaseState> {
+  const raw = params.projectIds
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error('请至少选择一个正式发布项目')
+  const selected: ProductionProjectId[] = []
+  for (const item of raw) {
+    if (
+      typeof item !== 'string' ||
+      !PRODUCTION_PROJECTS.includes(item as ProductionProjectId)
+    ) {
+      throw new Error(`未知正式发布项目：${String(item)}`)
+    }
+    if (!selected.includes(item as ProductionProjectId)) selected.push(item as ProductionProjectId)
+  }
+  const ordered = productionProjectOrdered(selected)
+  const state = demoProductionState
+  if (demoProductionBusy()) throw new Error('正式发布任务正在运行。')
+  if (!state.gatePrepared || !state.gateSaved || !state.gateValid || !state.gateOpen) {
+    throw new Error('请先完成门禁编辑、保存并开启门禁，再开始正式发布。')
+  }
+  if (!['gate-open', 'waiting-confirm', 'failed', 'cancelled'].includes(state.phase)) {
+    throw new Error('当前阶段不能执行正式发布。')
+  }
+  for (const projectId of ordered) {
+    const project = demoProjects.find((item) => item.id === projectId)
+    const artifactIssue = productionArtifactValidation(project)
+    if (artifactIssue) throw new Error(`${productionProjectLabel(projectId)}：${artifactIssue}`)
+    for (const port of PRODUCTION_PORTS) {
+      const targetIssue = productionTargetIssue(projectId, port, demoDeployState.targets)
+      if (!targetIssue.ok) throw new Error(`${productionProjectLabel(projectId)}：${targetIssue.detail}`)
+    }
+  }
+
+  const requestId = demoToken('production')
+  const controller = new AbortController()
+  demoProductionRunController = controller
+  demoProductionRequestId = requestId
+  const abortFromCaller = () => controller.abort()
+  if (signal.aborted) controller.abort()
+  else signal.addEventListener('abort', abortFromCaller, { once: true })
+
+  state.selectedProjects = [...ordered]
+  state.attemptedProjects = productionProjectOrdered([...state.attemptedProjects, ...ordered])
+  for (const step of state.steps) {
+    if (ordered.includes(step.projectId as ProductionProjectId)) {
+      step.status = 'pending'
+      step.sha256 = ''
+      step.sdkSha256 = ''
+      step.error = ''
+      step.startedMs = null
+      step.finishedMs = null
+    }
+  }
+  state.phase = 'deploying'
+  state.activeRequestId = requestId
+  state.lastError = ''
+  state.confirmedAtMs = null
+  state.completedAtMs = null
+  state.logs.push(`=== ${resend ? '局部重发' : '正式发布'}：${ordered.join(' -> ')} ===`)
+  trimProductionLogs(state)
+  state.updatedMs = Date.now()
+
+  const total = ordered.length * PRODUCTION_PORTS.length
+  let done = 0
+  const percentOf = () => Math.min(96, Math.round((done / total) * 90) + 4)
+
+  const finishCancelled = (step?: ProductionStepState): void => {
+    if (step) {
+      step.status = 'cancelled'
+      step.error = '已取消'
+      step.finishedMs = Date.now()
+    }
+    state.phase = 'cancelled'
+    state.lastError = '已取消'
+    state.logs.push('正式发布已取消，门禁保持开启。')
+    trimProductionLogs(state)
+    state.activeRequestId = ''
+    state.updatedMs = Date.now()
+  }
+
+  try {
+    for (const projectId of ordered) {
+      for (const port of PRODUCTION_PORTS) {
+        if (controller.signal.aborted) {
+          finishCancelled()
+          throw new Error('已取消')
+        }
+        const step = state.steps.find((item) => item.projectId === projectId && item.port === port)
+        if (!step) throw new Error(`缺少发布步骤：${projectId} ${port}`)
+        step.status = 'running'
+        step.startedMs = Date.now()
+        state.phase = 'deploying'
+        state.logs.push(
+          `开始串行发布：${productionProjectLabel(projectId)} -> ${PRODUCTION_HOST}:${port}`,
+        )
+        trimProductionLogs(state)
+        state.updatedMs = Date.now()
+        onProgress({
+          stage: 'production',
+          percent: percentOf(),
+          message: `正式发布 ${productionProjectLabel(projectId)} -> ${PRODUCTION_HOST}:${port}`,
+        })
+        try {
+          await wait(420, controller.signal)
+        } catch {
+          finishCancelled(step)
+          throw new Error('已取消')
+        }
+        if (controller.signal.aborted) {
+          finishCancelled(step)
+          throw new Error('已取消')
+        }
+        step.status = 'success'
+        step.sha256 = demoDigest(`${projectId}:${port}:${Date.now()}:${requestId}`)
+        step.sdkSha256 =
+          projectId === 'computing' ? demoDigest(`sdk:${projectId}:${port}:${requestId}`) : ''
+        step.error = ''
+        step.finishedMs = Date.now()
+        done += 1
+        state.logs.push(`${productionProjectLabel(projectId)} ${port} 发布成功。`)
+        trimProductionLogs(state)
+        state.updatedMs = Date.now()
+        onProgress({
+          stage: 'production',
+          percent: percentOf(),
+          message: `${productionProjectLabel(projectId)} ${port} 发布成功`,
+        })
+      }
+    }
+    if (controller.signal.aborted) {
+      finishCancelled()
+      throw new Error('已取消')
+    }
+    if (productionReadyToConfirm(state)) {
+      state.phase = 'waiting-confirm'
+      state.lastError = ''
+      state.logs.push('已选择的正式发布步骤全部成功；等待用户确认后解除门禁，期间可局部重发。')
+    } else {
+      state.phase = 'failed'
+      state.lastError = '仍有已尝试项目的步骤未成功，请继续局部重发后再解除门禁。'
+    }
+    state.activeRequestId = ''
+    state.updatedMs = Date.now()
+    trimProductionLogs(state)
+    onProgress({ stage: 'production', percent: 100, message: '正式发布流程结束，等待最终确认' })
+    return structuredClone(state)
+  } finally {
+    signal.removeEventListener('abort', abortFromCaller)
+    if (demoProductionRunController === controller) {
+      demoProductionRunController = null
+      demoProductionRequestId = ''
+    }
+  }
+}
+
+export async function readProductionState(): Promise<ProductionReleaseState> {
+  if (!embedded) return structuredClone(demoProductionState)
+  return (
+    (await pane.call<ProductionReleaseState>('deploy.read', 'productionState')) ||
+    emptyProductionReleaseState()
+  )
+}
+
+export async function prepareProductionGate(): Promise<ProductionReleaseState> {
+  if (!embedded) return mockPrepareProductionGate()
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    'productionGatePrepare',
+    {},
+    { timeoutMs: 15 * 60_000 },
+  )) as ProductionReleaseState
+}
+
+export async function saveProductionGate(fields: ProductionGateFields): Promise<ProductionReleaseState> {
+  if (!embedded) return mockSaveProductionGate(fields)
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    'productionGateSave',
+    {
+      gateJson: {
+        page: {
+          documentTitle: fields.documentTitle,
+          title: fields.title,
+          greeting: fields.greeting,
+          noticeText: fields.noticeText,
+          schedule: {
+            startTime: fields.startTime,
+            endTime: fields.endTime,
+          },
+        },
+      },
+    },
+    { timeoutMs: 15 * 60_000 },
+  )) as ProductionReleaseState
+}
+
+export async function openProductionGate(): Promise<ProductionReleaseState> {
+  if (!embedded) return mockOpenProductionGate()
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    'productionGateOpen',
+    {},
+    { timeoutMs: 15 * 60_000 },
+  )) as ProductionReleaseState
+}
+
+export async function restoreProductionGate(): Promise<ProductionReleaseState> {
+  if (!embedded) return mockRestoreProductionGate()
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    'productionGateRestore',
+    { confirm: true },
+    { timeoutMs: 15 * 60_000 },
+  )) as ProductionReleaseState
+}
+
+export async function confirmProductionUnlock(): Promise<ProductionReleaseState> {
+  if (!embedded) return mockConfirmProductionUnlock()
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    'productionConfirmUnlock',
+    { confirm: true },
+    { timeoutMs: 15 * 60_000 },
+  )) as ProductionReleaseState
+}
+
+export async function runProduction(
+  projectIds: readonly ProductionProjectId[],
+  onProgress: (progress: DeployProgress) => void,
+  signal: AbortSignal,
+  options?: { resend?: boolean },
+): Promise<ProductionReleaseState> {
+  const resend = options?.resend === true
+  const params = { projectIds: [...projectIds] }
+  if (!embedded) return mockProductionRun(params, onProgress, signal, resend)
+  return (await pane.call<ProductionReleaseState>(
+    'deploy.run',
+    resend ? 'productionResend' : 'productionRun',
+    params,
+    { timeoutMs: 15 * 60_000, onProgress, signal },
+  )) as ProductionReleaseState
+}
+
+export async function cancelProduction(requestId?: string): Promise<{ cancelled: boolean }> {
+  if (!embedded) {
+    const active = demoProductionRunController
+    if (!active || (requestId && requestId !== demoProductionRequestId)) return { cancelled: false }
+    active.abort()
+    return { cancelled: true }
+  }
+  return (await pane.call<{ cancelled: boolean }>(
+    'deploy.run',
+    'productionCancel',
+    requestId ? { requestId } : {},
+  )) as { cancelled: boolean }
 }
