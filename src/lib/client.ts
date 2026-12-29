@@ -50,6 +50,7 @@ let demoProjects: PackProject[] = [
     distEntries: ['development', 'production', 'test'],
     zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-admin-web\\dist.zip', bytes: 31614793, modifiedMs: Date.now() - 3600_000 },
     sdkZip: null,
+    sdkRequired: false,
     sdkState: 'not-applicable',
     error: '',
   },
@@ -75,7 +76,31 @@ let demoProjects: PackProject[] = [
     distEntries: ['css', 'js', 'static', 'index.html'],
     zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-computing-web\\dist.zip', bytes: 93405832, modifiedMs: Date.now() - 7200_000 },
     sdkZip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-element-computing-web\\dist-portal-auth-sdk.zip', bytes: 149471, modifiedMs: Date.now() - 7200_000 },
+    sdkRequired: true,
     sdkState: 'ready',
+    error: '',
+  },
+  {
+    id: 'portal',
+    name: '门户端',
+    subtitle: 'data-portal · Vite',
+    path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-portal',
+    nodeVersion: '22.12.0',
+    nodeReady: true,
+    layout: 'flat',
+    exists: true,
+    branch: 'deploy_test',
+    commit: 'b51ae1c',
+    dirty: false,
+    dirtyFiles: 0,
+    presets: [
+      { id: 'test-193', label: '193 测试 (test)', script: 'build:test', cleanScript: null, outputEnv: null, zipEnv: 'dist', note: '目前只发布 193 环境；npm run build:test 扁平输出到 dist/。' },
+    ],
+    distEntries: ['assets', 'index.html', 'logo.png'],
+    zip: { path: 'D:\\Develop\\项目\\教育算力共享服务平台\\data-portal\\dist.zip', bytes: 41422542, modifiedMs: Date.now() - 1800_000 },
+    sdkZip: null,
+    sdkRequired: false,
+    sdkState: 'not-applicable',
     error: '',
   },
 ]
@@ -116,6 +141,23 @@ let demoDeployState: DeployState = {
       updatedMs: Date.now() - 3_600_000,
       hasSecret: true,
     },
+    {
+      id: 'demo-193-portal',
+      name: '193 测试机（门户端）',
+      projectId: 'portal',
+      host: '192.0.2.10',
+      port: 22,
+      username: 'root',
+      auth: 'password',
+      privateKeyPath: null,
+      remoteRoot: '/docker/site/portal',
+      zipPrefix: null,
+      postDeployScript: null,
+      hostKeyFingerprint: 'SHA256:demo-host-key-fingerprint-not-trusted',
+      createdMs: Date.now() - 86_400_000,
+      updatedMs: Date.now() - 3_600_000,
+      hasSecret: true,
+    },
   ],
   history: [],
 }
@@ -128,9 +170,12 @@ export async function readProjects(): Promise<PackProject[]> {
 export async function readBranches(projectId: string): Promise<BranchList> {
   if (!embedded) {
     const project = demoProjects.find((item) => item.id === projectId)
-    const branches = projectId === 'admin'
-      ? ['buy_product/feature/home-metrics-compute', 'main', 'test/deploy']
-      : ['datagroup/deploy_test', 'main', 'datagroup/feature/clh-vcp']
+    const branchesByProject: Record<string, string[]> = {
+      admin: ['buy_product/feature/home-metrics-compute', 'main', 'test/deploy'],
+      computing: ['datagroup/deploy_test', 'main', 'datagroup/feature/clh-vcp'],
+      portal: ['deploy_test', 'main', 'feature/clh'],
+    }
+    const branches = branchesByProject[projectId] || ['main']
     return {
       current: project?.branch || branches[0],
       dirty: project?.dirty || false,
@@ -215,7 +260,7 @@ export async function duplicateDeployTarget(input: DeployTargetCopyInput): Promi
       name: input.name || `${source.name} 副本`,
       projectId,
       remoteRoot: input.remoteRoot || source.remoteRoot,
-      zipPrefix: projectId === 'computing' ? null : input.zipPrefix,
+      zipPrefix: projectId === 'computing' || projectId === 'portal' ? null : input.zipPrefix,
       createdMs: now,
       updatedMs: now,
     }
@@ -252,19 +297,6 @@ export async function runDeploy(
   if (!embedded) return mockDeploy(params, onProgress, signal)
   return (await pane.call<DeployResult>('deploy.run', 'deploy', params, {
     timeoutMs: 15 * 60_000,
-    onProgress,
-    signal,
-  })) as DeployResult
-}
-
-export async function rollbackDeploy(
-  params: Record<string, unknown>,
-  onProgress: (progress: DeployProgress) => void,
-  signal: AbortSignal,
-): Promise<DeployResult> {
-  if (!embedded) return mockRollback(params, onProgress, signal)
-  return (await pane.call<DeployResult>('deploy.run', 'rollback', params, {
-    timeoutMs: 10 * 60_000,
     onProgress,
     signal,
   })) as DeployResult
@@ -371,7 +403,7 @@ async function mockBuild(
     commit: project.commit,
     dirtyAtStart: project.dirty,
     durationMs: Date.now() - started,
-    distDir: `${project.path}\\dist\\${preset.zipEnv}`,
+    distDir: project.layout === 'flat' ? `${project.path}\\dist` : `${project.path}\\dist\\${preset.zipEnv}`,
     zipPath: `${project.path}\\dist.zip`,
     zipBytes: project.zip?.bytes || 31_614_793,
     zipEntries: 747,
@@ -389,7 +421,11 @@ async function mockBuild(
     precleaned: preclean
       ? project.layout === 'env-folders'
         ? ['node_modules/.cache', `dist/${preset.outputEnv}`]
-        : ['dist', 'dist-embed', 'dist-workOrder', 'dist-portal-auth-sdk']
+        : project.id === 'portal'
+          ? ['dist']
+          : preset.script.includes('-193')
+            ? ['dist', 'dist-embed', 'dist-workOrder', 'dist-portal-auth-sdk']
+            : ['dist', 'dist-embed', 'dist-workOrder']
       : [],
     warnings: project.dirty ? [`构建开始时工作区有 ${project.dirtyFiles} 个未提交改动。`] : [],
     log: lines.map((line) => ({ stream: 'stdout', line })),
@@ -408,13 +444,13 @@ async function mockDeploy(
   const lines = [
     `连接 ${target.username}@${target.host}:${target.port}`,
     `远端目录 ${target.remoteRoot}`,
-    'SHA256 校验通过',
-    '备份当前版本',
-    '切换新版本',
+    '上传新文件并逐文件校验 SHA256',
+    '保留 index.html / version.json 最后写入',
+    '直接覆盖目标目录',
     '部署完成',
   ]
-  const stages = ['connect', 'upload', 'verify', 'backup', 'switch', 'done']
-  const percents = [12, 54, 66, 78, 88, 100]
+  const stages = ['connect', 'upload', 'verify', 'upload', 'verify', 'done']
+  const percents = [12, 34, 62, 80, 92, 100]
   for (let index = 0; index < lines.length; index += 1) {
     await wait(420, signal)
     onProgress({ stage: stages[index], percent: percents[index], message: lines[index] })
@@ -430,12 +466,10 @@ async function mockDeploy(
     zipBytes: project.zip?.bytes || 0,
     sha256: 'demo-sha256',
     sdkRemoteRoot: project.id === 'computing' ? '/docker/site/portal-auth-sdk' : '',
-    sdkBackupPath: project.id === 'computing' ? '/docker/site/.wensu-portal-auth-sdk-backup-demo' : '',
     sdkZipBytes: project.id === 'computing' ? project.sdkZip?.bytes || 0 : 0,
     sdkSha256: project.id === 'computing' ? 'demo-sdk-sha256' : '',
     durationMs: Date.now() - started,
     remoteRoot: target.remoteRoot,
-    backupPath: `${target.remoteRoot}.demo-backup`,
     logPath: 'D:\\Develop\\packrunner-demo-deploy.log',
     error: '',
     logTail: lines,
@@ -447,42 +481,14 @@ async function mockDeploy(
     projectId: project.id,
     projectName: project.name,
     remoteRoot: target.remoteRoot,
-    backupPath: history.backupPath,
     stripComponents: 2,
     sha256: history.sha256,
     zipBytes: history.zipBytes,
     sdkRemoteRoot: history.sdkRemoteRoot,
-    sdkBackupPath: history.sdkBackupPath,
     sdkSha256: history.sdkSha256,
     sdkZipBytes: history.sdkZipBytes,
     durationMs: history.durationMs,
     logPath: history.logPath,
     log: lines,
-  }
-}
-
-async function mockRollback(
-  params: Record<string, unknown>,
-  onProgress: (progress: DeployProgress) => void,
-  signal: AbortSignal,
-): Promise<DeployResult> {
-  const target = demoDeployState.targets.find((item) => item.id === params.targetId) || demoDeployState.targets[0]
-  const started = Date.now()
-  for (const [stage, percent, message] of [
-    ['connect', 10, '连接服务器'],
-    ['backup', 45, '移开当前版本'],
-    ['switch', 82, '恢复备份'],
-    ['done', 100, '回滚完成'],
-  ] as const) {
-    await wait(360, signal)
-    onProgress({ stage, percent, message })
-  }
-  return {
-    targetId: target.id,
-    targetName: target.name,
-    remoteRoot: target.remoteRoot,
-    durationMs: Date.now() - started,
-    logPath: 'D:\\Develop\\packrunner-demo-rollback.log',
-    log: ['回滚完成'],
   }
 }

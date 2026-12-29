@@ -38,6 +38,44 @@ function BranchIcon() {
   )
 }
 
+function PresetIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" />
+      <circle cx="5.5" cy="4.5" r="1.25" />
+      <circle cx="10.5" cy="8" r="1.25" />
+    </svg>
+  )
+}
+
+function OptionsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 4.5h3M9 4.5h4M3 8h6M12 8h1M3 11.5h2M8 11.5h5" />
+      <circle cx="7.5" cy="4.5" r="1.5" />
+      <circle cx="10.5" cy="8" r="1.5" />
+      <circle cx="6.5" cy="11.5" r="1.5" />
+    </svg>
+  )
+}
+
+function ProjectIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h4.5A1.5 1.5 0 0 1 14 6.5v4A1.5 1.5 0 0 1 12.5 12h-9A1.5 1.5 0 0 1 2 10.5z" />
+    </svg>
+  )
+}
+
+function ShieldIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2.2 13 4v3.7c0 2.8-1.8 4.8-5 6.1-3.2-1.3-5-3.3-5-6.1V4z" />
+      <path d="m5.8 8 1.5 1.5 2.9-3" />
+    </svg>
+  )
+}
+
 export function PrepareStage({
   project,
   preset,
@@ -70,6 +108,7 @@ export function PrepareStage({
     { label: '打包预设已选择', detail: preset?.label || '还没有可用预设', ok: Boolean(preset) },
   ]
   const readyCount = checks.filter((item) => item.ok).length
+  const readyPercent = Math.round((readyCount / checks.length) * 100)
 
   return (
     <div class="pr-stage-grid">
@@ -90,15 +129,20 @@ export function PrepareStage({
         <section class="pr-card pr-branch-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Git workspace</span>
+              <span class="pr-kicker">工作区</span>
               <h2>分支与工作区</h2>
             </div>
-            <BranchIcon />
+            <span class="pr-card-icon"><BranchIcon /></span>
           </header>
           <div class="pr-branch-current">
-            <span class={`pr-dot ${dirtyCount > 0 ? 'is-dirty' : 'is-ready'}`} />
-            <b>{project?.branch || '—'}</b>
-            <code>{project?.commit || '—'}</code>
+            <span class="pr-branch-state">
+              <span class={`pr-dot ${dirtyCount > 0 ? 'is-dirty' : 'is-ready'}`} />
+              当前分支
+            </span>
+            <div class="pr-branch-line">
+              <b>{project?.branch || '—'}</b>
+              <code>{project?.commit || '—'}</code>
+            </div>
             {dirtyCount > 0 && <em>{dirtyCount} 个未提交改动</em>}
           </div>
           <div class="pr-branch-control">
@@ -133,10 +177,13 @@ export function PrepareStage({
         <section class="pr-card pr-presets-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Preset</span>
+              <span class="pr-kicker">构建预设</span>
               <h2>打包预设</h2>
             </div>
-            <span class="pr-count">{project?.presets.length || 0}</span>
+            <div class="pr-card-tools">
+              <span class="pr-card-icon"><PresetIcon /></span>
+              <span class="pr-count">{project?.presets.length || 0}</span>
+            </div>
           </header>
           <div class="pr-preset-grid">
             {project?.presets.map((item) => (
@@ -161,10 +208,13 @@ export function PrepareStage({
         <section class="pr-card pr-options-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Options</span>
+              <span class="pr-kicker">清理与输出</span>
               <h2>构建选项</h2>
             </div>
-            <span class="pr-card-note">这些选择会写进下一次打包</span>
+            <div class="pr-card-tools">
+              <span class="pr-card-note">这些选择会写进下一次打包</span>
+              <span class="pr-card-icon"><OptionsIcon /></span>
+            </div>
           </header>
           <div class="pr-option-row">
             <label class="pr-check-line">
@@ -215,9 +265,11 @@ export function PrepareStage({
               {!preclean
                 ? '构建前不清理'
                 : project?.layout === 'flat'
-                  ? preset?.id.includes('193')
-                    ? '构建前删除 dist、embed、workOrder 与 193 SDK 产物'
-                    : '构建前删除 dist、embed、workOrder'
+                  ? project.id === 'portal'
+                    ? '构建前删除 dist（门户端无 SDK 产物）'
+                    : preset?.id.includes('193')
+                      ? '构建前删除 dist、embed、workOrder 与 193 SDK 产物'
+                      : '构建前删除 dist、embed、workOrder'
                   : preset?.cleanScript
                     ? `构建前运行 ${preset.cleanScript}（含 HardSource 缓存）`
                     : '构建前删除本次环境目录，保留 HardSource 缓存'}
@@ -232,9 +284,14 @@ export function PrepareStage({
         </section>
 
         <div class="pr-stage-next">
-          <div>
+          <div class="pr-next-copy">
+            <span class={`pr-next-mark ${readyCount === checks.length ? 'is-ok' : ''}`}>
+              {readyCount === checks.length ? '✓' : `${readyCount}/${checks.length}`}
+            </span>
+            <div>
             <b>{readyCount === checks.length ? '准备完成' : `${readyCount}/${checks.length} 项就绪`}</b>
-            <span>下一步会运行固定构建脚本，面板不能输入任意命令。</span>
+              <span>下一步会运行固定构建脚本，面板不能输入任意命令。</span>
+            </div>
           </div>
           <button class="pr-btn pr-btn-primary" type="button" onClick={onNext} disabled={!project?.exists || !preset}>
             下一步：打包
@@ -243,13 +300,40 @@ export function PrepareStage({
       </div>
 
       <aside class="pr-stage-side">
+        <section class="pr-card pr-check-card">
+          <header class="pr-card-head">
+            <div>
+              <span class="pr-kicker">自动核验</span>
+              <h2>准备检查</h2>
+            </div>
+            <div class="pr-card-tools">
+              <span class="pr-card-icon"><ShieldIcon /></span>
+              <span class={`pr-check-score ${readyCount === checks.length ? 'is-ok' : ''}`}>{readyCount}/{checks.length}</span>
+            </div>
+          </header>
+          <div class={`pr-score-track ${readyCount === checks.length ? 'is-ok' : ''}`} aria-hidden="true">
+            <span style={`width:${readyPercent}%`} />
+          </div>
+          <div class="pr-check-list">
+            {checks.map((item) => (
+              <div class={`pr-check-item ${item.ok ? 'is-ok' : 'is-warn'}`} key={item.label}>
+                <span aria-hidden="true">{item.ok ? '✓' : '!'}</span>
+                <div><b>{item.label}</b><small>{item.detail}</small></div>
+              </div>
+            ))}
+          </div>
+        </section>
+
         <section class="pr-card pr-facts-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Project</span>
+              <span class="pr-kicker">只读信息</span>
               <h2>当前项目</h2>
             </div>
-            <span class={`pr-dot ${project?.exists ? (dirtyCount > 0 ? 'is-dirty' : 'is-ready') : 'is-missing'}`} />
+            <div class="pr-card-tools">
+              <span class="pr-card-icon"><ProjectIcon /></span>
+              <span class={`pr-dot ${project?.exists ? (dirtyCount > 0 ? 'is-dirty' : 'is-ready') : 'is-missing'}`} />
+            </div>
           </header>
           <div class="pr-fact-list">
             <div><span>项目</span><b>{project?.name || '—'}</b></div>
@@ -259,24 +343,6 @@ export function PrepareStage({
             <div><span>现有产物</span><b>{zipText}</b></div>
             <div><span>预设</span><b>{preset?.label || '—'}</b></div>
             <div class="is-wide"><span>固定路径</span><b title={project?.path}>{project?.path || '—'}</b></div>
-          </div>
-        </section>
-
-        <section class="pr-card pr-check-card">
-          <header class="pr-card-head">
-            <div>
-              <span class="pr-kicker">Readiness</span>
-              <h2>准备检查</h2>
-            </div>
-            <span class={`pr-check-score ${readyCount === checks.length ? 'is-ok' : ''}`}>{readyCount}/{checks.length}</span>
-          </header>
-          <div class="pr-check-list">
-            {checks.map((item) => (
-              <div class={`pr-check-item ${item.ok ? 'is-ok' : 'is-warn'}`} key={item.label}>
-                <span aria-hidden="true">{item.ok ? '✓' : '!'}</span>
-                <div><b>{item.label}</b><small>{item.detail}</small></div>
-              </div>
-            ))}
           </div>
         </section>
       </aside>

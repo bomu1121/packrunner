@@ -31,7 +31,8 @@ export interface PackProject {
   distEntries: string[]
   zip: ZipInfo | null
   sdkZip: ZipInfo | null
-  sdkState: 'not-applicable' | 'none' | 'ready' | 'stale' | 'missing' | string
+  sdkRequired: boolean
+  sdkState: 'not-applicable' | 'not-required' | 'none' | 'ready' | 'stale' | 'missing' | string
   error: string
 }
 
@@ -80,13 +81,24 @@ export interface BuildResult {
   logPath: string
 }
 
+export type ModuleId = 'workspace' | 'config' | 'build' | 'artifact' | 'target' | 'release'
+
+export type BreakpointId = 'beforeBuild' | 'beforeDeploy'
+
+export interface FlowPrefs {
+  beforeBuild: boolean
+  beforeDeploy: boolean
+  showWorkspace: boolean
+  showArtifact: boolean
+}
+
 export interface BuildProgress {
   stage: string
   percent: number
   message: string
 }
 
-export type DeployProjectId = 'admin' | 'computing'
+export type DeployProjectId = 'admin' | 'computing' | 'portal'
 
 export interface DeployTarget {
   id: string
@@ -154,12 +166,10 @@ export interface DeployHistory {
   zipBytes: number
   sha256: string
   sdkRemoteRoot?: string
-  sdkBackupPath?: string
   sdkZipBytes?: number
   sdkSha256?: string
   durationMs: number
   remoteRoot: string
-  backupPath: string
   logPath: string
   error: string
   logTail: string[]
@@ -176,12 +186,10 @@ export interface DeployResult {
   projectId?: string
   projectName?: string
   remoteRoot: string
-  backupPath?: string
   stripComponents?: number
   sha256?: string
   zipBytes?: number
   sdkRemoteRoot?: string
-  sdkBackupPath?: string
   sdkSha256?: string
   sdkZipBytes?: number
   durationMs: number
@@ -221,4 +229,5 @@ export interface SavedSettings {
   clean?: boolean
   renameTo?: string
   openWhenDone?: boolean
+  flowPrefs?: Record<string, FlowPrefs>
 }

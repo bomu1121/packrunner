@@ -93,7 +93,7 @@ export function DeployTargetDrawer({
       >
         <header class="pr-drawer-head">
           <div>
-            <span class="pr-kicker">SSH Target</span>
+            <span class="pr-kicker">SSH 发布目标</span>
             <h2 id="pr-target-drawer-title">{form.id ? '编辑部署目标' : '新增部署目标'}</h2>
             <p>凭据只交给宿主保存，面板不会读取已保存的密码或私钥口令。</p>
           </div>
@@ -105,7 +105,6 @@ export function DeployTargetDrawer({
         <div class="pr-drawer-body">
           <section class="pr-form-section">
             <header>
-              <span>01</span>
               <div><b>基本信息</b><small>用于在发布站识别这台服务器</small></div>
             </header>
             <div class="pr-form-grid">
@@ -126,11 +125,12 @@ export function DeployTargetDrawer({
                   options={[
                     { value: 'admin', label: '管理端' },
                     { value: 'computing', label: '算力端（同步发布 SDK 包）' },
+                    { value: 'portal', label: '门户端' },
                   ]}
                   placeholder="未绑定（仅兼容管理端）"
                   onChange={(value) => onUpdate('projectId', value as DeployForm['projectId'])}
                 />
-                <small>算力端目标自动识别扁平 ZIP 目录，并同步发布同级 portal-auth-sdk；不复用管理端的 ZIP 内目录。</small>
+                <small>算力端目标自动识别扁平 ZIP 目录，并同步发布同级 portal-auth-sdk；门户端也按扁平 dist/ 自动识别；管理端可另填 ZIP 内目录。</small>
               </div>
               <div class="pr-field is-wide">
                 <span>认证方式</span>
@@ -149,7 +149,6 @@ export function DeployTargetDrawer({
 
           <section class="pr-form-section">
             <header>
-              <span>02</span>
               <div><b>SSH 连接</b><small>主机、端口和登录身份</small></div>
             </header>
             <div class="pr-form-grid">
@@ -228,7 +227,6 @@ export function DeployTargetDrawer({
 
           <section class="pr-form-section">
             <header>
-              <span>03</span>
               <div><b>发布路径</b><small>决定包解压到哪里，以及发布后执行什么</small></div>
             </header>
             <div class="pr-form-grid">
@@ -245,8 +243,12 @@ export function DeployTargetDrawer({
                 <input
                   value={form.zipPrefix}
                   onInput={(event) => onUpdate('zipPrefix', (event.currentTarget as HTMLInputElement).value)}
-                  placeholder={form.projectId === 'computing' ? '算力端自动识别扁平 dist/' : '自动识别；多环境填 dist/production'}
-                  disabled={form.projectId === 'computing'}
+                  placeholder={form.projectId === 'computing'
+                    ? '算力端自动识别扁平 dist/'
+                    : form.projectId === 'portal'
+                      ? '门户端自动识别扁平 dist/'
+                      : '自动识别；多环境填 dist/production'}
+                  disabled={form.projectId === 'computing' || form.projectId === 'portal'}
                 />
               </label>
               <label class="pr-field is-wide">
@@ -262,7 +264,6 @@ export function DeployTargetDrawer({
 
           <section class="pr-form-section is-security">
             <header>
-              <span>04</span>
               <div><b>安全信息</b><small>凭据边界</small></div>
             </header>
             <p>

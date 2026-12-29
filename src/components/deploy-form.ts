@@ -39,7 +39,7 @@ export function formFromTarget(target?: DeployTarget | null): DeployForm {
   return {
     id: target.id,
     name: target.name,
-    projectId: target.projectId === 'admin' || target.projectId === 'computing' ? target.projectId : '',
+    projectId: target.projectId === 'admin' || target.projectId === 'computing' || target.projectId === 'portal' ? target.projectId : '',
     host: target.host,
     port: String(target.port),
     username: target.username,
@@ -65,7 +65,7 @@ export function targetInput(form: DeployForm): DeployTargetInput {
     auth: form.auth,
     privateKeyPath: form.auth === 'key' ? form.privateKeyPath.trim() : undefined,
     remoteRoot: form.remoteRoot.trim(),
-    zipPrefix: form.projectId === 'computing' ? null : form.zipPrefix.trim() || null,
+    zipPrefix: form.projectId === 'computing' || form.projectId === 'portal' ? null : form.zipPrefix.trim() || null,
     postDeployScript: form.postDeployScript.trim() || undefined,
     hostKeyFingerprint: form.hostKeyFingerprint.trim(),
     password: form.password || undefined,

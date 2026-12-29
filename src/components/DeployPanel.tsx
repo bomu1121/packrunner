@@ -7,6 +7,7 @@ import { DeployTargetDrawer } from './DeployTargetDrawer'
 import {
   asDeployProjectId,
   copiedTargetName,
+  defaultTargetForPreset,
   defaultRemoteRootForProject,
   deployProjectLabel,
   targetMatchesProject,
@@ -17,7 +18,6 @@ import { EMPTY_FORM, formFromTarget, targetInput, type DeployForm } from './depl
 import type {
   BuildResult,
   DeployActivity,
-  DeployHistory,
   DeployProgress,
   DeployResult,
   DeployState,
@@ -28,6 +28,7 @@ import type {
 
 interface Props {
   project?: PackProject
+  presetId?: string
   result: BuildResult | null
   disabled: boolean
   mode: 'release' | 'records'
@@ -54,6 +55,9 @@ function sdkStateLabel(state?: string): string {
       return 'SDK 目录不存在，请重新运行 193 预设'
     case 'none':
       return '缺少 SDK 包，请用 193 预设打包'
+    case 'not-required':
+    case 'not-applicable':
+      return '当前预设不需要 SDK 包'
     default:
       return 'SDK 状态未知'
   }
@@ -63,6 +67,7 @@ type PendingConfirm = ConfirmRequest & { run: () => Promise<void> }
 
 export function DeployPanel({
   project,
+  presetId,
   result,
   disabled,
   mode,
@@ -82,7 +87,6 @@ export function DeployPanel({
   const [saving, setSaving] = useState(false)
   const [probing, setProbing] = useState(false)
   const [running, setRunning] = useState(false)
-  const [rollingBack, setRollingBack] = useState('')
   const [progress, setProgress] = useState<DeployProgress>({ stage: '', percent: 0, message: '' })
   const [logs, setLogs] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -94,21 +98,22 @@ export function DeployPanel({
   const firstFieldRef = useRef<HTMLInputElement | null>(null)
   const clearSignalRef = useRef(clearLogsSignal)
   const lastProjectIdRef = useRef<string | undefined>(project?.id)
+  const lastPresetIdRef = useRef<string | undefined>(presetId)
 
   const target = useMemo(
     () => {
       const selected = state.targets.find((item) => item.id === targetId)
       if (selected) return selected
-      return state.targets.find((item) => targetMatchesProject(project?.id, item)) || state.targets[0]
+      return defaultTargetForPreset(project?.id, presetId, state.targets) || state.targets[0]
     },
-    [project?.id, state.targets, targetId],
+    [presetId, project?.id, state.targets, targetId],
   )
   const projectDeployHistory = state.history.filter((item) => item.projectId === project?.id)
   const projectBuildHistory = buildHistory.filter((item) => item.projectId === project?.id)
   const latestDeploy = projectDeployHistory[0]
-  const busy = running || saving || probing || Boolean(rollingBack)
+  const busy = running || saving || probing
   const percent = Math.max(0, Math.min(100, progress.percent || 0))
-  const sdkRequired = project?.id === 'computing'
+  const sdkRequired = Boolean(project?.sdkRequired)
   const sdkReady = project?.sdkState === 'ready'
   const targetCompatible = targetMatchesProject(project?.id, target)
   const builtFiles = result && project && result.projectId === project.id ? result.zipEntries : null
@@ -172,17 +177,19 @@ export function DeployPanel({
 
   useEffect(() => {
     const projectChanged = lastProjectIdRef.current !== project?.id
+    const presetChanged = lastPresetIdRef.current !== presetId
     lastProjectIdRef.current = project?.id
+    lastPresetIdRef.current = presetId
     if (!state.targets.length) {
       if (targetId) setTargetId('')
       return
     }
     const selected = state.targets.find((item) => item.id === targetId)
-    if (selected && !projectChanged) return
-    const compatible = state.targets.find((item) => targetMatchesProject(project?.id, item))
+    if (selected && !projectChanged && !presetChanged) return
+    const compatible = defaultTargetForPreset(project?.id, presetId, state.targets)
     const nextId = compatible?.id || selected?.id || state.targets[0]?.id || ''
     if (nextId !== targetId) setTargetId(nextId)
-  }, [project?.id, state.targets, targetId])
+  }, [presetId, project?.id, state.targets, targetId])
 
   useEffect(() => {
     onStateChange(state)
@@ -190,12 +197,12 @@ export function DeployPanel({
 
   useEffect(() => {
     onActivity({
-      running: running || Boolean(rollingBack),
+      running,
       progress,
       logs,
       result: resultInfo,
     })
-  }, [running, rollingBack, progress, logs, resultInfo, onActivity])
+  }, [running, progress, logs, resultInfo, onActivity])
 
   useEffect(() => {
     if (clearLogsSignal === clearSignalRef.current) return
@@ -227,7 +234,7 @@ export function DeployPanel({
       setState(next)
       setTargetId((current) => {
         if (next.targets.some((item) => item.id === current)) return current
-        const compatible = next.targets.find((item) => targetMatchesProject(project?.id, item))
+        const compatible = defaultTargetForPreset(project?.id, presetId, next.targets)
         return compatible?.id || next.targets[0]?.id || ''
       })
     } catch (cause) {
@@ -238,8 +245,7 @@ export function DeployPanel({
   }
 
   function openNew(): void {
-    const defaultProjectId: DeployForm['projectId'] =
-      project?.id === 'computing' ? 'computing' : project?.id === 'admin' ? 'admin' : ''
+    const defaultProjectId: DeployForm['projectId'] = asDeployProjectId(project?.id) ?? ''
     setEditing(true)
     setForm({
       ...EMPTY_FORM,
@@ -323,7 +329,7 @@ export function DeployPanel({
         remoteRoot: targetMatchesProject(duplicateProjectId ?? undefined, target)
           ? target.remoteRoot
           : defaultRemoteRootForProject(duplicateProjectId),
-        zipPrefix: duplicateProjectId === 'computing' ? null : target.zipPrefix,
+        zipPrefix: duplicateProjectId === 'computing' || duplicateProjectId === 'portal' ? null : target.zipPrefix,
       })
       await refresh()
       setTargetId(copy.id)
@@ -339,17 +345,22 @@ export function DeployPanel({
 
   async function duplicateForCurrentProject(): Promise<void> {
     if (!project || !target || busy) return
+    const targetProjectId = asDeployProjectId(project.id)
+    if (!targetProjectId) {
+      setError(`当前项目不支持绑定部署目标：${project.id}`)
+      return
+    }
     setSaving(true)
     setError('')
     try {
       const copy = await client.duplicateDeployTarget({
         sourceId: target.id,
         name: copiedTargetName(target.name, project.id),
-        projectId: project.id === 'computing' ? 'computing' : 'admin',
+        projectId: targetProjectId,
         remoteRoot: targetMatchesProject(project.id, target)
           ? target.remoteRoot
           : defaultRemoteRootForProject(project.id),
-        zipPrefix: project.id === 'computing' ? null : target.zipPrefix,
+        zipPrefix: project.id === 'computing' || project.id === 'portal' ? null : target.zipPrefix,
       })
       await refresh()
       setTargetId(copy.id)
@@ -449,42 +460,6 @@ export function DeployPanel({
     setProgress((current) => ({ ...current, stage: 'cleanup', message: '正在取消…' }))
   }
 
-  function rollback(item: DeployHistory): void {
-    setConfirmRequest({
-      title: `回滚到 ${formatClock(item.at)} 的上一版？`,
-      detail: item.remoteRoot,
-      confirmLabel: '回滚',
-      tone: 'danger',
-      run: () => performRollback(item),
-    })
-  }
-
-  async function performRollback(item: DeployHistory): Promise<void> {
-    const controller = new AbortController()
-    setRollingBack(item.id)
-    setError('')
-    setLogs([])
-    setProgress({ stage: 'connect', percent: 0, message: '准备回滚' })
-    try {
-      const next = await client.rollbackDeploy(
-        { targetId: item.targetId, historyId: item.id },
-        onProgress,
-        controller.signal,
-      )
-      setResultInfo(next)
-      if (next.log?.length) setLogs(next.log)
-      setTargetId(item.targetId)
-      await refresh()
-      setNotice('回滚完成')
-      window.setTimeout(() => setNotice(''), 2400)
-    } catch (cause) {
-      setError(errorText(cause))
-      await refresh().catch(() => undefined)
-    } finally {
-      setRollingBack('')
-    }
-  }
-
   function runConfirm(): void {
     const current = confirmRequest
     if (!current) return
@@ -533,10 +508,7 @@ export function DeployPanel({
           buildHistory={projectBuildHistory}
           deployHistory={projectDeployHistory}
           loading={loading}
-          busy={busy}
-          rollingBack={rollingBack}
           onCopy={(path) => void copyPath(path)}
-          onRollback={(item) => void rollback(item)}
           onOpenRelease={onOpenRelease}
         />
       )}

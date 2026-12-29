@@ -53,6 +53,42 @@ function StopIcon() {
   )
 }
 
+function TerminalIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="2" y="3" width="12" height="10" rx="1.75" />
+      <path d="m4.6 6.3 2 1.7-2 1.7M8.2 9.9h3.2" />
+    </svg>
+  )
+}
+
+function RunFactsIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M3 4.5h10M3 8h10M3 11.5h10" />
+      <path d="M5.5 3v3M10.5 6.5v3M7 10v3" />
+    </svg>
+  )
+}
+
+function OutputIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2.2 13 4v3.7c0 2.8-1.8 4.8-5 6.1-3.2-1.3-5-3.3-5-6.1V4z" />
+      <path d="m5.8 8 1.5 1.5 2.9-3" />
+    </svg>
+  )
+}
+
+function ArchiveIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z" />
+      <path d="M4 7.5 12 12l8-4.5M12 12v9M7.8 5.3l8 4.5" />
+    </svg>
+  )
+}
+
 function sdkStateMessage(state?: string): string {
   switch (state) {
     case 'ready':
@@ -63,6 +99,9 @@ function sdkStateMessage(state?: string): string {
       return '没有生成 SDK 目录，请检查 portal-auth-sdk 构建'
     case 'none':
       return '还没有 SDK 包，请用 193 预设重新打包'
+    case 'not-required':
+    case 'not-applicable':
+      return '当前预设不需要 SDK 包'
     default:
       return '当前项目不需要 SDK 包'
   }
@@ -96,12 +135,13 @@ export function BuildStage({
     bytes: project.zip.bytes,
     at: project.zip.modifiedMs,
   } : null
-  const existingSdkArtifact = project?.sdkZip || null
-  const sdkRequired = project?.id === 'computing'
+  const sdkRequired = Boolean(project?.sdkRequired)
+  const existingSdkArtifact = sdkRequired ? project?.sdkZip || null : null
   const mainReady = Boolean(result || project?.zip)
   const sdkReady = result ? Boolean(result.sdk) : project?.sdkState === 'ready'
   const checkTotal = sdkRequired ? 2 : 1
   const checkPassed = (mainReady ? 1 : 0) + (sdkRequired && sdkReady ? 1 : 0)
+  const checkPercent = Math.round((checkPassed / checkTotal) * 100)
   const sdkDetail = result
     ? result.sdk
       ? `${formatBytes(result.sdk.bytes)} · ${result.sdk.entries} 项 · ${result.sdk.path}`
@@ -116,12 +156,15 @@ export function BuildStage({
         <section class={`pr-card pr-command-card ${running ? 'is-running' : ''}`}>
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Build command</span>
+              <span class="pr-kicker">固定脚本</span>
               <h2>本次打包</h2>
             </div>
-            <span class={`pr-status ${running ? 'is-running' : result ? 'is-success' : 'is-idle'}`}>
-              {running ? '进行中' : result ? '已完成' : '待开始'}
-            </span>
+            <div class="pr-card-tools">
+              <span class={`pr-status ${running ? 'is-running' : result ? 'is-success' : 'is-idle'}`}>
+                {running ? '进行中' : result ? '已完成' : '待开始'}
+              </span>
+              <span class="pr-card-icon"><TerminalIcon /></span>
+            </div>
           </header>
           <div class="pr-command-strip">
             <code>{command}</code>
@@ -183,12 +226,15 @@ export function BuildStage({
           <section class="pr-card pr-result-card">
             <header class="pr-card-head">
               <div>
-                <span class="pr-kicker">Artifact</span>
+                <span class="pr-kicker">本次产物</span>
                 <h2>打包完成</h2>
               </div>
-              <span class="pr-result-badge">{formatBytes(result.zipBytes)}</span>
+              <div class="pr-card-tools">
+                <span class="pr-result-badge">{formatBytes(result.zipBytes)}</span>
+                <span class="pr-card-icon"><ArchiveIcon /></span>
+              </div>
             </header>
-            <div class="pr-artifact-hero">
+            <div class="pr-artifact-hero is-zip">
               <span class="pr-artifact-icon">ZIP</span>
               <div>
                 <b>{project?.name || result.projectId} · dist.zip</b>
@@ -199,7 +245,7 @@ export function BuildStage({
               </button>
             </div>
             {result.sdk && (
-              <div class="pr-artifact-hero">
+              <div class="pr-artifact-hero is-sdk">
                 <span class="pr-artifact-icon">SDK</span>
                 <div>
                   <b>{project?.name || result.projectId} · dist-portal-auth-sdk.zip</b>
@@ -235,12 +281,15 @@ export function BuildStage({
           <section class="pr-card pr-result-card">
             <header class="pr-card-head">
               <div>
-                <span class="pr-kicker">Existing artifact</span>
+                <span class="pr-kicker">最近产物</span>
                 <h2>已有一份可用产物</h2>
               </div>
-              <span class="pr-result-badge">{formatBytes(existingArtifact.bytes)}</span>
+              <div class="pr-card-tools">
+                <span class="pr-result-badge">{formatBytes(existingArtifact.bytes)}</span>
+                <span class="pr-card-icon"><ArchiveIcon /></span>
+              </div>
             </header>
-            <div class="pr-artifact-hero">
+            <div class="pr-artifact-hero is-zip">
               <span class="pr-artifact-icon">ZIP</span>
               <div>
                 <b>{project?.name || '当前项目'} · dist.zip</b>
@@ -251,7 +300,7 @@ export function BuildStage({
               </button>
             </div>
             {existingSdkArtifact && (
-              <div class="pr-artifact-hero">
+              <div class="pr-artifact-hero is-sdk">
                 <span class="pr-artifact-icon">SDK</span>
                 <div>
                   <b>{project?.name || '当前项目'} · dist-portal-auth-sdk.zip</b>
@@ -277,6 +326,7 @@ export function BuildStage({
         ) : (
           <section class="pr-card pr-empty-card">
             <div class="pr-empty">
+              <span class="pr-empty-icon"><ArchiveIcon /></span>
               <b>还没有 dist.zip</b>
               <span>按上面的参数运行一次构建；完成后这里会显示产物、分支、提交和警告。</span>
               <button class="pr-btn pr-btn-primary" type="button" onClick={onBuild} disabled={!booted || !project?.exists || !preset || locked}>
@@ -292,13 +342,14 @@ export function BuildStage({
         <section class="pr-card pr-facts-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Run facts</span>
+              <span class="pr-kicker">只读信息</span>
               <h2>本次运行</h2>
             </div>
+            <span class="pr-card-icon"><RunFactsIcon /></span>
           </header>
           <div class="pr-fact-list">
             <div><span>预设</span><b>{preset?.label || '—'}</b></div>
-            <div><span>输出目录</span><b>dist/{renameTo || preset?.zipEnv || '—'}</b></div>
+            <div><span>输出目录</span><b>{project?.layout === 'flat' ? 'dist/' : `dist/${renameTo || preset?.zipEnv || '—'}`}</b></div>
             <div><span>构建前清理</span><b>{preclean ? '是' : '否'}</b></div>
             <div><span>分支</span><b>{project?.branch || '—'}</b></div>
             <div><span>提交</span><b>{project?.commit || '—'}</b></div>
@@ -312,11 +363,17 @@ export function BuildStage({
         <section class="pr-card pr-check-card">
           <header class="pr-card-head">
             <div>
-              <span class="pr-kicker">Output</span>
+              <span class="pr-kicker">发布前置</span>
               <h2>产物检查</h2>
             </div>
-            <span class={`pr-check-score ${checkPassed === checkTotal ? 'is-ok' : ''}`}>{checkPassed}/{checkTotal}</span>
+            <div class="pr-card-tools">
+              <span class="pr-card-icon"><OutputIcon /></span>
+              <span class={`pr-check-score ${checkPassed === checkTotal ? 'is-ok' : ''}`}>{checkPassed}/{checkTotal}</span>
+            </div>
           </header>
+          <div class={`pr-score-track ${checkPassed === checkTotal ? 'is-ok' : ''}`} aria-hidden="true">
+            <span style={`width:${checkPercent}%`} />
+          </div>
           <div class="pr-check-list">
             <div class={`pr-check-item ${mainReady ? 'is-ok' : 'is-warn'}`}>
               <span aria-hidden="true">{mainReady ? '✓' : '!'}</span>
