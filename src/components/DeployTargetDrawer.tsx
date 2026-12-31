@@ -97,7 +97,7 @@ export function DeployTargetDrawer({
             <h2 id="pr-target-drawer-title">{form.id ? '编辑部署目标' : '新增部署目标'}</h2>
             <p>凭据只交给宿主保存，面板不会读取已保存的密码或私钥口令。</p>
           </div>
-          <button class="pr-icon-btn" type="button" aria-label="关闭" onClick={onClose} disabled={busy}>
+          <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="关闭" onClick={onClose} disabled={busy}>
             <CloseIcon />
           </button>
         </header>
@@ -108,16 +108,17 @@ export function DeployTargetDrawer({
               <div><b>基本信息</b><small>用于在发布站识别这台服务器</small></div>
             </header>
             <div class="pr-form-grid">
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>目标名称</span>
                 <input
+                  class="wf-input"
                   ref={firstFieldRef}
                   value={form.name}
                   onInput={(event) => onUpdate('name', (event.currentTarget as HTMLInputElement).value)}
                   placeholder="193 测试机"
                 />
               </label>
-              <div class="pr-field is-wide">
+              <div class="wf-field pr-field is-wide">
                 <span>所属项目</span>
                 <SelectMenu
                   ariaLabel="所属项目"
@@ -132,7 +133,7 @@ export function DeployTargetDrawer({
                 />
                 <small>算力端目标自动识别扁平 ZIP 目录，并同步发布同级 portal-auth-sdk；门户端也按扁平 dist/ 自动识别；管理端可另填 ZIP 内目录。</small>
               </div>
-              <div class="pr-field is-wide">
+              <div class="wf-field pr-field is-wide">
                 <span>认证方式</span>
                 <SelectMenu
                   ariaLabel="认证方式"
@@ -152,33 +153,37 @@ export function DeployTargetDrawer({
               <div><b>SSH 连接</b><small>主机、端口和登录身份</small></div>
             </header>
             <div class="pr-form-grid">
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>主机</span>
                 <input
+                  class="wf-input"
                   value={form.host}
                   onInput={(event) => onUpdate('host', (event.currentTarget as HTMLInputElement).value)}
                   placeholder="10.48.193.193"
                 />
               </label>
-              <label class="pr-field">
+              <label class="wf-field pr-field">
                 <span>端口</span>
                 <input
+                  class="wf-input"
                   value={form.port}
                   inputMode="numeric"
                   onInput={(event) => onUpdate('port', (event.currentTarget as HTMLInputElement).value)}
                 />
               </label>
-              <label class="pr-field">
+              <label class="wf-field pr-field">
                 <span>用户名</span>
                 <input
+                  class="wf-input"
                   value={form.username}
                   onInput={(event) => onUpdate('username', (event.currentTarget as HTMLInputElement).value)}
                 />
               </label>
               {form.auth === 'password' ? (
-                <label class="pr-field is-wide">
+                <label class="wf-field pr-field is-wide">
                   <span>密码</span>
                   <input
+                    class="wf-input"
                     type="password"
                     value={form.password}
                     onInput={(event) => onUpdate('password', (event.currentTarget as HTMLInputElement).value)}
@@ -188,17 +193,19 @@ export function DeployTargetDrawer({
                 </label>
               ) : (
                 <>
-                  <label class="pr-field is-wide">
+                  <label class="wf-field pr-field is-wide">
                     <span>私钥路径</span>
                     <input
+                      class="wf-input"
                       value={form.privateKeyPath}
                       onInput={(event) => onUpdate('privateKeyPath', (event.currentTarget as HTMLInputElement).value)}
                       placeholder="C:\\Users\\you\\.ssh\\id_ed25519"
                     />
                   </label>
-                  <label class="pr-field is-wide">
+                  <label class="wf-field pr-field is-wide">
                     <span>私钥口令</span>
                     <input
+                      class="wf-input"
                       type="password"
                       value={form.privateKeyPassphrase}
                       onInput={(event) => onUpdate('privateKeyPassphrase', (event.currentTarget as HTMLInputElement).value)}
@@ -208,9 +215,10 @@ export function DeployTargetDrawer({
                   </label>
                 </>
               )}
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>主机指纹</span>
                 <input
+                  class="wf-input"
                   value={form.hostKeyFingerprint}
                   onInput={(event) => onUpdate('hostKeyFingerprint', (event.currentTarget as HTMLInputElement).value)}
                   placeholder="先读取，确认后再保存"
@@ -218,7 +226,7 @@ export function DeployTargetDrawer({
               </label>
             </div>
             <div class="pr-form-inline-action">
-              <button class="pr-btn" type="button" onClick={onProbe} disabled={busy || !form.host}>
+              <button class="wf-btn pr-btn" type="button" onClick={onProbe} disabled={busy || !form.host}>
                 {probing ? '读取中…' : '读取主机指纹'}
               </button>
               <small>首次连接先核对 SHA256 指纹，确认是目标服务器后再保存。</small>
@@ -230,17 +238,19 @@ export function DeployTargetDrawer({
               <div><b>发布路径</b><small>决定包解压到哪里，以及发布后执行什么</small></div>
             </header>
             <div class="pr-form-grid">
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>远端目录</span>
                 <input
+                  class="wf-input"
                   value={form.remoteRoot}
                   onInput={(event) => onUpdate('remoteRoot', (event.currentTarget as HTMLInputElement).value)}
                   placeholder="/docker/site/model"
                 />
               </label>
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>ZIP 内目录</span>
                 <input
+                  class="wf-input"
                   value={form.zipPrefix}
                   onInput={(event) => onUpdate('zipPrefix', (event.currentTarget as HTMLInputElement).value)}
                   placeholder={form.projectId === 'computing'
@@ -251,9 +261,10 @@ export function DeployTargetDrawer({
                   disabled={form.projectId === 'computing' || form.projectId === 'portal'}
                 />
               </label>
-              <label class="pr-field is-wide">
+              <label class="wf-field pr-field is-wide">
                 <span>发布后脚本</span>
                 <input
+                  class="wf-input"
                   value={form.postDeployScript}
                   onInput={(event) => onUpdate('postDeployScript', (event.currentTarget as HTMLInputElement).value)}
                   placeholder="可选，例如 restart.sh"
@@ -276,14 +287,14 @@ export function DeployTargetDrawer({
         <footer class="pr-drawer-foot">
           <div>
             {form.id && (
-              <button class="pr-btn pr-btn-danger" type="button" onClick={onDelete} disabled={busy}>
+              <button class="wf-btn wf-btn-danger pr-btn pr-btn-danger" type="button" onClick={onDelete} disabled={busy}>
                 删除目标
               </button>
             )}
           </div>
           <div>
-            <button class="pr-btn" type="button" onClick={onClose} disabled={busy}>取消</button>
-            <button class="pr-btn pr-btn-primary" type="button" onClick={onSave} disabled={busy || !form.hostKeyFingerprint}>
+            <button class="wf-btn pr-btn" type="button" onClick={onClose} disabled={busy}>取消</button>
+            <button class="wf-btn wf-btn-primary pr-btn pr-btn-primary" type="button" onClick={onSave} disabled={busy || !form.hostKeyFingerprint}>
               {saving ? '保存中…' : '保存目标'}
             </button>
           </div>

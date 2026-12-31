@@ -36,7 +36,9 @@ export function flowLabel(preset: PackPreset): string {
 
 export function orderedPresets(project: PackProject | undefined): PackPreset[] {
   if (!project) return []
-  return [...project.presets].sort((a, b) => (FLOW_ORDER[a.id] ?? 50) - (FLOW_ORDER[b.id] ?? 50))
+  return project.presets
+    .filter((preset) => preset.id !== 'prod-187')
+    .sort((a, b) => (FLOW_ORDER[a.id] ?? 50) - (FLOW_ORDER[b.id] ?? 50))
 }
 
 export function flowKey(projectId: string, presetId: string): string {

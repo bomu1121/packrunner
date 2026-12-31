@@ -29,6 +29,36 @@ export interface PreflightItem {
 
 export type PendingConfirm = ConfirmRequest & { run: () => Promise<void> }
 
+export interface DeployTask {
+  project: PackProject
+  target: DeployTarget
+}
+
+export interface DeployedItem extends DeployTask {
+  result: DeployResult
+}
+
+export interface DeployFailure extends DeployTask {
+  message: string
+  cancelled: boolean
+}
+
+export interface DeployBatchOutcome {
+  completed: DeployedItem[]
+  failed: DeployFailure | null
+}
+
+export interface DeployBatchState {
+  total: number
+  index: number
+  currentProjectId: string
+  currentTargetId: string
+  currentLabel: string
+  completedTargetIds: string[]
+}
+
+const ALL_TARGETS = () => true
+
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -55,6 +85,7 @@ export function useDeploy(
   project: PackProject | undefined,
   presetId: string | undefined,
   disabled: boolean,
+  targetFilter: (target: DeployTarget) => boolean = ALL_TARGETS,
 ) {
   const [state, setState] = useState<DeployState>({ targets: [], history: [] })
   const [targetId, setTargetId] = useState('')
@@ -69,17 +100,24 @@ export function useDeploy(
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [resultInfo, setResultInfo] = useState<DeployResult | null>(null)
+  const [batch, setBatch] = useState<DeployBatchState | null>(null)
   const [confirmRequest, setConfirmRequest] = useState<PendingConfirm | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const runningRef = useRef(false)
   const firstFieldRef = useRef<HTMLInputElement | null>(null)
   const lastProjectIdRef = useRef<string | undefined>(project?.id)
   const lastPresetIdRef = useRef<string | undefined>(presetId)
 
+  const targets = useMemo(
+    () => state.targets.filter((item) => targetFilter(item)),
+    [state.targets, targetFilter],
+  )
+
   const target = useMemo(() => {
-    const selected = state.targets.find((item) => item.id === targetId)
+    const selected = targets.find((item) => item.id === targetId)
     if (selected) return selected
-    return defaultTargetForPreset(project?.id, presetId, state.targets) || state.targets[0]
-  }, [presetId, project?.id, state.targets, targetId])
+    return defaultTargetForPreset(project?.id, presetId, targets) || targets[0]
+  }, [presetId, project?.id, targets, targetId])
 
   const projectDeployHistory = useMemo(
     () => state.history.filter((item) => item.projectId === project?.id),
@@ -149,16 +187,17 @@ export function useDeploy(
     const presetChanged = lastPresetIdRef.current !== presetId
     lastProjectIdRef.current = project?.id
     lastPresetIdRef.current = presetId
-    if (!state.targets.length) {
+    if (!targets.length) {
       if (targetId) setTargetId('')
       return
     }
-    const selected = state.targets.find((item) => item.id === targetId)
+    const selected = targets.find((item) => item.id === targetId)
+    if (selected && (!project?.id || targetMatchesProject(project.id, selected))) return
     if (selected && !projectChanged && !presetChanged) return
-    const compatible = defaultTargetForPreset(project?.id, presetId, state.targets)
-    const nextId = compatible?.id || selected?.id || state.targets[0]?.id || ''
+    const compatible = defaultTargetForPreset(project?.id, presetId, targets)
+    const nextId = compatible?.id || selected?.id || targets[0]?.id || ''
     if (nextId !== targetId) setTargetId(nextId)
-  }, [presetId, project?.id, state.targets, targetId])
+  }, [presetId, project?.id, targets, targetId])
 
   useEffect(() => {
     if (!editing) return
@@ -187,10 +226,13 @@ export function useDeploy(
     try {
       const next = await client.readDeployState()
       setState(next)
+      const visible = next.targets.filter((item) => targetFilter(item))
       setTargetId((current) => {
-        if (next.targets.some((item) => item.id === current)) return current
-        const compatible = defaultTargetForPreset(project?.id, presetId, next.targets)
-        return compatible?.id || next.targets[0]?.id || ''
+        const selected = visible.find((item) => item.id === current)
+        if (selected && (!project?.id || targetMatchesProject(project.id, selected))) return current
+        if (selected && !project?.id) return current
+        const compatible = defaultTargetForPreset(project?.id, presetId, visible)
+        return compatible?.id || selected?.id || visible[0]?.id || ''
       })
     } catch (cause) {
       setError(errorText(cause))
@@ -257,7 +299,7 @@ export function useDeploy(
     try {
       const saved = await client.saveDeployTarget(targetInput(form))
       setEditing(false)
-      setTargetId(saved.id)
+      if (targetFilter(saved)) setTargetId(saved.id)
       await refresh()
       flashNotice(`已保存 ${saved.name}`)
     } catch (cause) {
@@ -370,43 +412,118 @@ export function useDeploy(
     }
   }
 
+  function appendLog(line: string): void {
+    setLogs((current) => {
+      const rows = [...current, line]
+      return rows.length > 1200 ? rows.slice(-1200) : rows
+    })
+  }
+
+  async function runDeployQueue(tasks: DeployTask[], batchMode: boolean): Promise<DeployBatchOutcome> {
+    const completed: DeployedItem[] = []
+    let failed: DeployFailure | null = null
+    if (!tasks.length) return { completed, failed }
+    if (runningRef.current || saving || probing || disabled) return { completed, failed }
+
+    const controller = new AbortController()
+    abortRef.current = controller
+    runningRef.current = true
+    setRunning(true)
+    setError('')
+    setResultInfo(null)
+    setBatch(null)
+    setLogs([])
+    setProgress({
+      stage: 'prepare',
+      percent: 0,
+      message: batchMode ? `准备串行发布 ${tasks.length} 个项目` : '准备部署',
+    })
+    try {
+      for (let index = 0; index < tasks.length; index += 1) {
+        const task = tasks[index]
+        const label = `${task.project.name} → ${task.target.name}`
+        if (batchMode) {
+          setBatch({
+            total: tasks.length,
+            index: index + 1,
+            currentProjectId: task.project.id,
+            currentTargetId: task.target.id,
+            currentLabel: label,
+            completedTargetIds: completed.map((item) => item.target.id),
+          })
+          appendLog(`\n=== [${index + 1}/${tasks.length}] ${label} ===`)
+        }
+        setProgress({
+          stage: 'prepare',
+          percent: 0,
+          message: batchMode ? `(${index + 1}/${tasks.length}) ${label}` : '准备部署',
+        })
+        try {
+          const next = await client.runDeploy(
+            { projectId: task.project.id, targetId: task.target.id },
+            onProgress,
+            controller.signal,
+          )
+          setResultInfo(next)
+          completed.push({ ...task, result: next })
+          if (!batchMode && next.log?.length) setLogs(next.log)
+          if (batchMode) appendLog(`[完成] ${label}`)
+        } catch (cause) {
+          const message = errorText(cause)
+          const cancelled = message.includes('已取消') || controller.signal.aborted
+          failed = { ...task, message, cancelled }
+          if (cancelled) {
+            setProgress({ stage: 'cancelled', percent: 0, message: '已取消' })
+          } else {
+            appendLog(`[失败] ${label} · ${message}`)
+          }
+          break
+        }
+      }
+
+      if (failed) {
+        if (!failed.cancelled) {
+          setError(
+            batchMode
+              ? `批量发布在 ${completed.length + 1}/${tasks.length} 项停止：${failed.project.name} → ${failed.target.name} · ${failed.message}`
+              : failed.message,
+          )
+        }
+      } else if (batchMode) {
+        flashNotice(`已串行发布 ${completed.length} 个项目`, 2800)
+      } else if (completed[0]) {
+        flashNotice(`已发布到 ${completed[0].target.name}`, 2600)
+      }
+      await refresh().catch(() => undefined)
+      return { completed, failed }
+    } finally {
+      runningRef.current = false
+      abortRef.current = null
+      setRunning(false)
+      setBatch(null)
+    }
+  }
+
+  async function deployTo(projectArg?: PackProject, targetArg?: DeployTarget): Promise<boolean> {
+    if (!projectArg || !targetArg) {
+      if (!targetArg) setError('还没有可用的部署目标')
+      return false
+    }
+    const outcome = await runDeployQueue([{ project: projectArg, target: targetArg }], false)
+    return outcome.completed.length === 1 && !outcome.failed
+  }
+
   async function deploy(): Promise<boolean> {
     if (!project || !target) {
       if (!target) setError('还没有可用的部署目标')
       return false
     }
-    if (running || saving || probing || disabled) return false
-    const controller = new AbortController()
-    abortRef.current = controller
-    setRunning(true)
-    setError('')
-    setResultInfo(null)
-    setLogs([])
-    setProgress({ stage: 'prepare', percent: 0, message: '准备部署' })
-    try {
-      const next = await client.runDeploy(
-        { projectId: project.id, targetId: target.id },
-        onProgress,
-        controller.signal,
-      )
-      setResultInfo(next)
-      if (next.log?.length) setLogs(next.log)
-      await refresh()
-      flashNotice(`已发布到 ${target.name}`, 2600)
-      return true
-    } catch (cause) {
-      const message = errorText(cause)
-      if (message.includes('已取消') || controller.signal.aborted) {
-        setProgress({ stage: 'cancelled', percent: 0, message: '已取消' })
-      } else {
-        setError(message)
-      }
-      await refresh().catch(() => undefined)
-      return false
-    } finally {
-      setRunning(false)
-      abortRef.current = null
-    }
+    return deployTo(project, target)
+  }
+
+  async function deployMany(tasks: DeployTask[]): Promise<DeployBatchOutcome> {
+    if (tasks.length === 0) return { completed: [], failed: null }
+    return runDeployQueue(tasks, true)
   }
 
   function cancel(): void {
@@ -427,6 +544,7 @@ export function useDeploy(
 
   return {
     state,
+    targets,
     projectDeployHistory,
     latestDeploy,
     target,
@@ -459,6 +577,7 @@ export function useDeploy(
     notice,
     setNotice,
     resultInfo,
+    batch,
     refresh,
     openNew,
     openEdit,
@@ -470,6 +589,8 @@ export function useDeploy(
     duplicateForCurrentProject,
     deleteTarget,
     deploy,
+    deployTo,
+    deployMany,
     cancel,
     clearLogs,
   }

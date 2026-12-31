@@ -143,104 +143,7 @@ code {
   display: block;
 }
 
-/* ---------- buttons ---------- */
-
-.pr-btn {
-  display: inline-flex;
-  height: 30px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--pr-line);
-  border-radius: var(--pr-radius);
-  background: var(--pr-surface);
-  color: var(--pr-ink-2);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  transition: background-color var(--pr-ease), border-color var(--pr-ease), color var(--pr-ease), opacity var(--pr-ease);
-}
-
-.pr-btn:hover:not(:disabled) {
-  border-color: var(--pr-line-strong);
-  background: var(--pr-hover);
-  color: var(--pr-ink);
-}
-
-.pr-btn:active:not(:disabled) {
-  background: var(--pr-pressed);
-}
-
-.pr-btn:disabled {
-  opacity: 0.42;
-}
-
-.pr-btn-primary {
-  border-color: var(--pr-ink);
-  background: var(--pr-ink);
-  color: var(--pr-surface);
-}
-
-.pr-btn-primary:hover:not(:disabled) {
-  border-color: var(--pr-ink);
-  background: var(--pr-ink);
-  color: var(--pr-surface);
-  opacity: 0.86;
-}
-
-.pr-btn-ghost {
-  border-color: transparent;
-  background: transparent;
-}
-
-.pr-btn-ghost:hover:not(:disabled) {
-  border-color: transparent;
-  background: var(--pr-hover);
-}
-
-.pr-btn-danger {
-  border-color: color-mix(in srgb, var(--pr-danger) 36%, var(--pr-line));
-  background: var(--pr-danger-bg);
-  color: var(--pr-danger);
-}
-
-.pr-btn-danger:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--pr-danger) 55%, var(--pr-line));
-  background: var(--pr-danger-bg);
-  color: var(--pr-danger);
-}
-
-.pr-btn-sm {
-  height: 26px;
-  padding: 0 8px;
-}
-
-.pr-icon-btn {
-  display: inline-grid;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--pr-radius);
-  background: transparent;
-  color: var(--pr-ink-3);
-  transition: background-color var(--pr-ease), color var(--pr-ease);
-}
-
-.pr-icon-btn:hover:not(:disabled) {
-  background: var(--pr-hover);
-  color: var(--pr-ink);
-}
-
-.pr-icon-btn:disabled {
-  opacity: 0.35;
-}
+/* Buttons, icon buttons and their states come from the shared .wf-* controls. */
 
 /* ---------- select menu ---------- */
 
@@ -251,30 +154,9 @@ code {
 
 .pr-select .wf-select {
   display: flex;
-  width: 100%;
-  height: 32px;
-  min-width: 0;
   align-items: center;
   gap: 7px;
-  padding: 0 8px;
-  border: 1px solid var(--pr-line);
-  border-radius: var(--pr-radius);
-  outline: 0;
-  background: var(--pr-surface);
-  color: var(--pr-ink);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  line-height: 1;
   text-align: left;
-  transition: border-color var(--pr-ease), background-color var(--pr-ease);
-}
-
-.pr-select .wf-select:hover:not(:disabled) {
-  border-color: var(--pr-line-strong);
-}
-
-.pr-select .wf-select:disabled {
-  opacity: 0.5;
 }
 
 .pr-select-value {
@@ -300,30 +182,10 @@ code {
   position: fixed;
   z-index: 130;
   overflow-y: auto;
-  padding: 4px;
-  border: 1px solid var(--pr-line-strong);
-  border-radius: var(--pr-radius-card);
-  background: var(--pr-surface);
-  box-shadow: var(--pr-shadow-float);
 }
 
 .pr-select-menu > .pr-select-option {
-  display: flex;
-  width: 100%;
-  height: auto;
-  min-height: 30px;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--pr-ink-2);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  line-height: 1.4;
-  text-align: left;
 }
 
 .pr-select-menu > .pr-select-option.is-active,
@@ -661,43 +523,6 @@ code {
   gap: 5px;
 }
 
-.pr-field > span {
-  color: var(--pr-ink-3);
-  font-size: var(--pr-fs-xs);
-}
-
-.pr-field input {
-  width: 100%;
-  height: 32px;
-  min-width: 0;
-  padding: 0 9px;
-  border: 1px solid var(--pr-line);
-  border-radius: var(--pr-radius);
-  outline: 0;
-  background: var(--pr-surface);
-  color: var(--pr-ink);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  transition: border-color var(--pr-ease), box-shadow var(--pr-ease);
-}
-
-.pr-field input:hover:not(:disabled) {
-  border-color: var(--pr-line-strong);
-}
-
-.pr-field input:focus {
-  border-color: var(--pr-line-strong);
-  box-shadow: 0 0 0 2px var(--pr-line-soft);
-}
-
-.pr-field input:disabled {
-  opacity: 0.5;
-}
-
-.pr-field input::placeholder {
-  color: var(--pr-ink-3);
-}
-
 .pr-field > small {
   color: var(--pr-ink-3);
   font-size: var(--pr-fs-xs);
@@ -716,9 +541,6 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pr-btn,
-  .pr-icon-btn,
-  .pr-select .wf-select,
   .pr-switch-track,
   .pr-switch-track > i,
   .pr-progress > span {

@@ -1,28 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import * as client from '../lib/client'
 import { useDeploy } from '../lib/useDeploy'
+import { useLogFollow } from '../lib/log-follow'
 import { QuietLoad } from '../lib/quiet-load'
 import { DeployTargetDrawer } from './DeployTargetDrawer'
 import { ConfirmDialog, type ConfirmRequest } from './ConfirmDialog'
-import { formatBytes, formatClock } from './deploy-format'
-import {
-  IconAlert,
-  IconBranch,
-  IconCheck,
-  IconCopy,
-  IconEdit,
-  IconPackage,
-  IconPlay,
-  IconRefresh,
-  IconServer,
-  IconShield,
-  IconStop,
-  IconTerminal,
-  IconX,
-} from './icons'
+import { ProductionFlowCanvas, type ProductionCanvasStage } from './ProductionFlowCanvas'
+import { ProductionInspector } from './ProductionInspector'
+import { formatBytes } from './deploy-format'
+import { IconChevronDown, IconPlay, IconRefresh, IconShield, IconStop, IconX } from './icons'
 import {
   EMPTY_GATE_FIELDS,
-  PRODUCTION_GATE_DIR,
+  PRODUCTION_GATE_FIELD_DEFS,
   PRODUCTION_HOST,
   PRODUCTION_PORTS,
   PRODUCTION_PROJECTS,
@@ -36,13 +25,13 @@ import {
   productionBuildParams,
   productionBuildValidation,
   productionPhaseLabel,
+  productionPhaseTone,
   productionProjectLabel,
   productionProjectOrdered,
   productionReadyToConfirm,
   productionStepFor,
-  productionStepLabel,
   productionTargetChecks,
-  shortSha,
+  type ProductionStageId,
 } from '../lib/production'
 import type {
   BuildLogEntry,
@@ -57,6 +46,8 @@ import type {
 
 interface Props {
   onBusyChange?: (busy: boolean) => void
+  onInspectorChange?: (open: boolean) => void
+  active?: boolean
 }
 
 type GateAction = '' | 'prepare' | 'save' | 'open' | 'restore' | 'confirm'
@@ -64,23 +55,6 @@ type GateAction = '' | 'prepare' | 'save' | 'open' | 'restore' | 'confirm'
 interface PendingPanelConfirm extends ConfirmRequest {
   run: () => Promise<void>
 }
-
-interface GateFieldDef {
-  key: keyof ProductionGateFields
-  label: string
-  code: string
-  placeholder: string
-  multiline?: boolean
-}
-
-const GATE_FIELD_DEFS: readonly GateFieldDef[] = [
-  { key: 'documentTitle', label: '页面标题', code: 'documentTitle', placeholder: '浏览器标签与页面标题' },
-  { key: 'title', label: '主标题', code: 'title', placeholder: '门禁页面主标题' },
-  { key: 'greeting', label: '问候语', code: 'greeting', placeholder: '例如：您好' },
-  { key: 'startTime', label: '开始时间', code: 'startTime', placeholder: '例如：2026-12-29 22:00' },
-  { key: 'endTime', label: '结束时间', code: 'endTime', placeholder: '例如：2026-12-29 23:00' },
-  { key: 'noticeText', label: '公告内容', code: 'noticeText', placeholder: '门禁页面公告文案', multiline: true },
-]
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
@@ -109,30 +83,7 @@ function buildStageLabel(stage: string): string {
   }
 }
 
-function phaseTone(phase: string): string {
-  if (phase === 'completed') return 'is-ok'
-  if (phase === 'failed') return 'is-danger'
-  if (phase === 'deploying' || phase === 'gate-open' || phase === 'waiting-confirm') return 'is-active'
-  if (phase === 'cancelled' || phase === 'restored') return 'is-warn'
-  return ''
-}
-
-function stepToneClass(status?: string): string {
-  switch (status) {
-    case 'success':
-      return 'is-success'
-    case 'running':
-      return 'is-running'
-    case 'failed':
-      return 'is-failed'
-    case 'cancelled':
-      return 'is-cancelled'
-    default:
-      return 'is-pending'
-  }
-}
-
-export function ProductionPanel({ onBusyChange }: Props) {
+export function ProductionPanel({ onBusyChange, onInspectorChange, active = true }: Props) {
   const [projects, setProjects] = useState<PackProject[]>([])
   const [release, setRelease] = useState<ProductionReleaseState>(() => emptyProductionReleaseState())
   const [selected, setSelected] = useState<ProductionProjectId[]>([...PRODUCTION_PROJECTS])
@@ -147,7 +98,10 @@ export function ProductionPanel({ onBusyChange }: Props) {
   const [cancelling, setCancelling] = useState(false)
   const [gateAction, setGateAction] = useState<GateAction>('')
   const [confirm, setConfirm] = useState<PendingPanelConfirm | null>(null)
-  const [logTab, setLogTab] = useState<'release' | 'build'>('release')
+  const [selectedStage, setSelectedStage] = useState<ProductionStageId>('gate')
+  const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 1180)
+  const [dockTab, setDockTab] = useState<'release' | 'build'>('release')
+  const [dockOpen, setDockOpen] = useState(true)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
@@ -156,17 +110,21 @@ export function ProductionPanel({ onBusyChange }: Props) {
   const deploy = useDeploy(undefined, undefined, true)
 
   const mountedRef = useRef(true)
+  const activeRef = useRef(active)
   const sessionRef = useRef<string | null>(null)
   const gateFieldsRef = useRef(gateFields)
   const savedFieldsRef = useRef(savedFields)
   const buildAbortRef = useRef<AbortController | null>(null)
   const runAbortRef = useRef<AbortController | null>(null)
   const noticeTimerRef = useRef(0)
-  const logBoxRef = useRef<HTMLDivElement | null>(null)
-  const logStickRef = useRef(true)
-  const logViewKeyRef = useRef('')
+  const logFollow = useLogFollow(
+    `${dockTab}:${dockOpen}:${release.sessionId}:${buildTargetId}`,
+    [release.logs.length, buildLogs.length],
+  )
   const onBusyRef = useRef(onBusyChange)
   onBusyRef.current = onBusyChange
+  const onInspectorChangeRef = useRef(onInspectorChange)
+  onInspectorChangeRef.current = onInspectorChange
   gateFieldsRef.current = gateFields
   savedFieldsRef.current = savedFields
 
@@ -181,19 +139,22 @@ export function ProductionPanel({ onBusyChange }: Props) {
     || Boolean(gateAction)
     || deploy.busy
     || release.phase === 'deploying'
-  const locked = productionBusy
+  const locked = productionBusy || loading
   const targetChecks = useMemo(
     () => productionTargetChecks(deploy.state.targets),
     [deploy.state.targets],
   )
   const orderedSelected = productionProjectOrdered(selected)
-  const attemptedFailed = release.attemptedProjects.filter((projectId) =>
+  const attemptedFailed = productionProjectOrdered(release.attemptedProjects).filter((projectId) =>
     PRODUCTION_PORTS.some((port) => productionStepFor(release, projectId, port)?.status !== 'success'),
   )
   const resendMode = release.attemptedProjects.length > 0
     || ['waiting-confirm', 'failed', 'cancelled'].includes(release.phase)
   const buildPercent = Math.max(0, Math.min(100, buildProgress.percent || 0))
   const runPercent = Math.max(0, Math.min(100, runProgress.percent || 0))
+  const releaseRunning = running || release.phase === 'deploying'
+  const completedPhase = release.phase === 'completed'
+  const restoredPhase = release.phase === 'restored'
 
   function syncRelease(next: ProductionReleaseState, options?: { forceGate?: boolean }): void {
     const lastSession = sessionRef.current
@@ -236,6 +197,11 @@ export function ProductionPanel({ onBusyChange }: Props) {
     }, ms)
   }
 
+  function showDock(tab: 'release' | 'build'): void {
+    setDockTab(tab)
+    setDockOpen(true)
+  }
+
   function handleBuildProgress(next: BuildProgress): void {
     if (next.stage === 'stdout' || next.stage === 'stderr') {
       setBuildLogs((current) => {
@@ -262,7 +228,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
     })
   }
 
-  async function reloadAll(): Promise<void> {
+  async function reloadAll(announce = true): Promise<void> {
     if (locked) return
     setRefreshing(true)
     try {
@@ -270,7 +236,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
       if (!mountedRef.current) return
       setProjects(list)
       syncRelease(state)
-      flashNotice('状态已刷新')
+      if (announce) flashNotice('状态已刷新')
     } catch (cause) {
       if (mountedRef.current) setError(errorText(cause))
     } finally {
@@ -331,19 +297,25 @@ export function ProductionPanel({ onBusyChange }: Props) {
   }, [])
 
   useEffect(() => {
+    const wasActive = activeRef.current
+    activeRef.current = active
+    if (!active || wasActive) return
+    void reloadAll(false)
+    void deploy.refresh()
+  }, [active])
+
+  useEffect(() => {
     onBusyRef.current?.(productionBusy)
   }, [productionBusy])
 
   useEffect(() => {
-    const element = logBoxRef.current
-    if (!element) return
-    const viewKey = `${logTab}:${release.sessionId}:${buildTargetId}`
-    if (logViewKeyRef.current !== viewKey) {
-      logViewKeyRef.current = viewKey
-      logStickRef.current = true
-    }
-    if (logStickRef.current) element.scrollTop = element.scrollHeight
-  }, [logTab, release.logs.length, buildLogs.length, release.sessionId, buildTargetId])
+    onInspectorChangeRef.current?.(inspectorOpen)
+  }, [inspectorOpen])
+
+  useEffect(() => {
+    const compact = window.matchMedia('(max-width: 760px)')
+    setDockOpen(!compact.matches)
+  }, [])
 
   function updateGateField(field: keyof ProductionGateFields, value: string): void {
     setGateFieldsState((current) => {
@@ -397,7 +369,8 @@ export function ProductionPanel({ onBusyChange }: Props) {
     buildAbortRef.current = controller
     setBuildingId(projectId)
     setBuildTargetId(projectId)
-    setLogTab('build')
+    showDock('build')
+    logFollow.reset()
     setBuildLogs([])
     setError('')
     setNotice('')
@@ -444,7 +417,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
       const next = await client.prepareProductionGate()
       if (!mountedRef.current) return
       syncRelease(next, { forceGate: true })
-      setLogTab('release')
+      showDock('release')
       flashNotice('已备份两端原始门禁并关闭门禁，请编辑并保存门禁信息。', 3400)
     } catch (cause) {
       const latest = await refreshReleaseOnly()
@@ -466,7 +439,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
       const next = await client.saveProductionGate(fields)
       if (!mountedRef.current) return
       syncRelease(next, { forceGate: true })
-      setLogTab('release')
+      showDock('release')
       flashNotice(
         next.gateValid
           ? '门禁信息已保存到两端，必填字段完整，可以开启门禁。'
@@ -491,8 +464,9 @@ export function ProductionPanel({ onBusyChange }: Props) {
       const next = await client.openProductionGate()
       if (!mountedRef.current) return
       syncRelease(next)
-      setLogTab('release')
-      flashNotice('两端门禁已开启，可以开始正式发布。', 3400)
+      showDock('release')
+      setSelectedStage('build')
+      flashNotice('两端门禁已开启，可以继续正式打包并开始正式发布。', 3400)
     } catch (cause) {
       const latest = await refreshReleaseOnly()
       if (!mountedRef.current) return
@@ -517,7 +491,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
           const next = await client.restoreProductionGate()
           if (!mountedRef.current) return
           syncRelease(next, { forceGate: true })
-          setLogTab('release')
+          showDock('release')
           flashNotice('已恢复两端原始门禁 JSON 与 enabled 状态。', 3400)
         } catch (cause) {
           const latest = await refreshReleaseOnly()
@@ -572,7 +546,8 @@ export function ProductionPanel({ onBusyChange }: Props) {
     setCancelling(false)
     setError('')
     setNotice('')
-    setLogTab('release')
+    showDock('release')
+    logFollow.reset()
     setRunProgress({ stage: 'production', percent: 0, message: '准备正式发布' })
     const poll = window.setInterval(() => {
       void client
@@ -598,6 +573,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
         message: finished ? '已选项目全部发布成功' : '发布流程结束',
       })
       if (finished) {
+        setSelectedStage('confirm')
         flashNotice('已选项目全部发布成功，核对无误后请最终确认解除门禁。', 4200)
       } else if (next.phase === 'failed') {
         setError(next.lastError || '仍有已尝试项目的步骤未成功，请选择失败项目局部重发。')
@@ -647,7 +623,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
     if (!['editing', 'gate-ready'].includes(release.phase)) return '请重新准备门禁后再开启'
     if (gateDirty) return '门禁修改尚未保存'
     if (!release.gateSaved) return '请先保存门禁信息'
-    if (!gateComplete) return `还有 ${GATE_FIELD_DEFS.length - gateCount} 个必填字段未填写，不能开启门禁`
+    if (!gateComplete) return `还有 ${PRODUCTION_GATE_FIELD_DEFS.length - gateCount} 个必填字段未填写，不能开启门禁`
     if (!release.gateValid || release.phase !== 'gate-ready') return '门禁信息未通过校验，请检查后重新保存'
     return ''
   }
@@ -656,12 +632,12 @@ export function ProductionPanel({ onBusyChange }: Props) {
   const canOpenGate = !release.gateOpen && release.gatePrepared && openGateIssueText === ''
 
   function finalIssue(): string {
-    if (running || release.phase === 'deploying') return '正式发布进行中，请等待流程结束或取消'
+    if (releaseRunning) return '正式发布进行中，请等待流程结束或取消'
     if (buildingId) return '正式打包进行中'
     if (gateAction) return '门禁操作进行中'
     if (deploy.busy) return '部署目标正在保存'
-    if (release.phase === 'completed') return '本轮已完成，门禁已关闭'
-    if (release.phase === 'restored') return '门禁已恢复为原始状态，本轮结束'
+    if (completedPhase) return '本轮已完成，门禁已关闭'
+    if (restoredPhase) return '门禁已恢复为原始状态，本轮结束'
     if (release.phase === 'waiting-confirm' && productionReadyToConfirm(release)) {
       if (!release.gatePrepared || !release.gateOpen || !release.gateValid) return '门禁状态异常，无法解除'
       return ''
@@ -693,7 +669,7 @@ export function ProductionPanel({ onBusyChange }: Props) {
           const next = await client.confirmProductionUnlock()
           if (!mountedRef.current) return
           syncRelease(next)
-          setLogTab('release')
+          showDock('release')
           flashNotice('本轮正式环境部署结束，门禁已关闭。', 4200)
         } catch (cause) {
           const latest = await refreshReleaseOnly()
@@ -720,607 +696,561 @@ export function ProductionPanel({ onBusyChange }: Props) {
     && release.phase !== 'deploying'
   const gateInputsLocked = !gateEditable || locked
   const canSaveGate = gateEditable && !locked && (!release.gateSaved || gateDirty)
-  const buildLogCount = buildLogs.length
-  const releaseLogCount = release.logs.length
-  const activeLogs = logTab === 'release' ? releaseLogCount : buildLogCount
+  const attemptedReady = productionReadyToConfirm(release)
   const stepPhaseNote = release.phase === 'deploying'
     ? '正在按 管理端 → 算力端 → 门户端 串行发布，同项目先 20122 后 20222。'
     : release.phase === 'waiting-confirm'
       ? '已选项目全部成功。确认前仍可只勾选部分项目进行局部重发。'
-      : release.phase === 'completed'
+      : completedPhase
         ? '本轮正式环境部署已结束，两端门禁已关闭。如需再次发布请重新准备门禁。'
         : resendMode
           ? '可只勾选需要重发的项目再次发布；已尝试项目全部成功后，才能最终确认解除门禁。'
           : '请先完成门禁与目标检查，再开始串行发布。'
 
+  const passedTargets = targetChecks.filter((item) => item.ok).length
+  const targetAllOk = passedTargets === targetChecks.length
+  const selectedProject = (projectId: ProductionProjectId) => projects.find((item) => item.id === projectId)
+  const selectedBuildIssues = orderedSelected.map((projectId) => productionBuildValidation(selectedProject(projectId)))
+  const selectedArtifactIssues = orderedSelected.map((projectId) => ({
+    projectId,
+    issue: productionArtifactValidation(selectedProject(projectId)),
+  }))
+  const allArtifactsOk = orderedSelected.length > 0 && selectedArtifactIssues.every((item) => !item.issue)
+  const buildableSelected = orderedSelected.length > 0 && selectedBuildIssues.every((issue) => !issue)
+  const buildableAny = orderedSelected.some((projectId) => !productionBuildValidation(selectedProject(projectId)))
+  const artifactReadySelected = selectedArtifactIssues.filter((item) => !item.issue).length
+
+  const attemptedStepList = release.attemptedProjects.flatMap((projectId) =>
+    PRODUCTION_PORTS.map((port) => productionStepFor(release, projectId, port)),
+  )
+  const attemptedStepSuccess = attemptedStepList.filter((step) => step?.status === 'success').length
+  const attemptedStepPercent = attemptedStepList.length
+    ? Math.round((attemptedStepSuccess / attemptedStepList.length) * 100)
+    : 0
+  const releaseCanvasPercent = releaseRunning
+    ? runPercent
+    : attemptedReady || completedPhase
+      ? 100
+      : attemptedStepPercent
+  const showReleaseProgress = releaseRunning || releaseCanvasPercent > 0 || completedPhase
+
+  const gateNodeTone: ProductionCanvasStage['tone'] = gateAction
+    ? 'active'
+    : completedPhase
+      ? 'ok'
+      : restoredPhase
+        ? 'warn'
+        : release.gateOpen
+          ? 'active'
+          : release.gateSaved && release.gateValid && release.phase === 'gate-ready'
+            ? 'ok'
+            : release.gatePrepared
+              ? 'warn'
+              : 'muted'
+  const gateNodeNote = release.gateOpen
+    ? '两端门禁已开启，发布完成后确认解除'
+    : !release.gatePrepared
+      ? '先备份并关闭两端门禁'
+      : gateDirty
+        ? '门禁信息有未保存修改'
+        : !gateComplete
+          ? `还需填写 ${PRODUCTION_GATE_FIELD_DEFS.length - gateCount} 个必填字段`
+          : release.gateSaved && release.gateValid
+            ? '字段完整已保存，可以开启门禁'
+            : '保存门禁信息后开启门禁'
+  const gateCanvas: ProductionCanvasStage = {
+    tone: gateNodeTone,
+    statusLabel: release.phase === 'idle' ? '待准备' : productionPhaseLabel(release.phase),
+    primary: release.phase === 'idle' ? '门禁未准备' : productionPhaseLabel(release.phase),
+    checks: [
+      { label: '必填字段', value: `${gateCount} / ${PRODUCTION_GATE_FIELD_DEFS.length}`, ok: gateComplete },
+      {
+        label: '门禁状态',
+        value: release.gateOpen ? '已开启' : release.gatePrepared ? '已关闭' : '未准备',
+        ok: release.gatePrepared,
+      },
+    ],
+    note: gateNodeNote,
+    edgeActive: release.gateOpen,
+  }
+
+  const buildChecks = PRODUCTION_PROJECTS.map((projectId) => {
+    const project = selectedProject(projectId)
+    const buildIssue = productionBuildValidation(project)
+    const artifactIssue = productionArtifactValidation(project)
+    return {
+      label: productionProjectLabel(projectId),
+      value: buildIssue
+        ? (project?.branch && project.branch !== 'develop' ? '分支不符' : '不可打包')
+        : artifactIssue
+          ? '待打包'
+          : '就绪',
+      ok: !buildIssue && !artifactIssue,
+    }
+  })
+  const buildNodeTone: ProductionCanvasStage['tone'] = buildingId
+    ? 'active'
+    : buildableSelected && allArtifactsOk
+      ? 'ok'
+      : buildableAny
+        ? 'warn'
+        : 'warn'
+  const buildCanvas: ProductionCanvasStage = {
+    tone: buildNodeTone,
+    statusLabel: buildingId ? `${Math.round(buildPercent)}%` : `已选 ${orderedSelected.length} / ${PRODUCTION_PROJECTS.length}`,
+    primary: buildingId
+      ? `${productionProjectLabel(buildingId)} 打包中`
+      : `已选 ${orderedSelected.length} / ${PRODUCTION_PROJECTS.length}`,
+    progress: buildingId ? { percent: buildPercent } : undefined,
+    checks: buildingId ? undefined : buildChecks,
+    note: buildingId
+      ? `${buildStageLabel(buildProgress.stage)}${buildProgress.message ? ` · ${buildProgress.message}` : ''}`
+      : orderedSelected.length === 0
+        ? '先在检查器勾选要发布的项目'
+        : buildableSelected
+          ? '仅 develop 分支 · prod-193 预设'
+          : '有项目不在 develop 分支，无法正式打包',
+    action: buildingId ? 'build-stop' : null,
+    actionTitle: buildingId ? '取消打包' : undefined,
+    edgeActive: allArtifactsOk,
+  }
+
+  const artifactChecks = orderedSelected.length > 0
+    ? selectedArtifactIssues.map(({ projectId, issue }) => {
+      const project = selectedProject(projectId)
+      return {
+        label: productionProjectLabel(projectId),
+        value: issue
+          ? (project?.zip ? 'SDK 未就绪' : '缺 dist.zip')
+          : formatBytes(project!.zip!.bytes),
+        ok: !issue,
+      }
+    })
+    : [{ label: '项目选择', value: '未选择', ok: false }]
+  const firstArtifactIssue = selectedArtifactIssues.find((item) => item.issue)
+  const artifactCanvas: ProductionCanvasStage = {
+    tone: allArtifactsOk ? 'ok' : 'warn',
+    statusLabel: allArtifactsOk ? '可发布' : '需检查',
+    primary: orderedSelected.length > 0
+      ? `${artifactReadySelected} / ${orderedSelected.length} 就绪`
+      : '未选择项目',
+    checks: artifactChecks,
+    note: firstArtifactIssue
+      ? `${productionProjectLabel(firstArtifactIssue.projectId)}：${firstArtifactIssue.issue}`
+      : allArtifactsOk
+        ? '主包与 SDK 可供正式发布'
+        : '勾选项目后检查产物',
+    edgeActive: allArtifactsOk,
+  }
+
+  const targetChecksByProject = PRODUCTION_PROJECTS.map((projectId) => {
+    const passed = targetChecks.filter((item) => item.projectId === projectId && item.ok).length
+    return {
+      label: productionProjectLabel(projectId),
+      value: `${passed} / ${PRODUCTION_PORTS.length}`,
+      ok: passed === PRODUCTION_PORTS.length,
+    }
+  })
+  const targetCanvas: ProductionCanvasStage = {
+    tone: targetAllOk ? 'ok' : 'warn',
+    statusLabel: targetAllOk ? '目标就绪' : `差 ${targetChecks.length - passedTargets} 个`,
+    primary: `通过 ${passedTargets} / ${targetChecks.length}`,
+    checks: targetChecksByProject,
+    note: targetAllOk
+      ? '6 个正式目标已就绪'
+      : `固定 ${PRODUCTION_HOST} · 20122 / 20222`,
+    edgeActive: targetAllOk,
+  }
+
+  const releaseDone = attemptedReady || completedPhase
+  const releaseNodeTone: ProductionCanvasStage['tone'] = releaseRunning
+    ? 'active'
+    : releaseDone
+      ? 'ok'
+      : release.phase === 'failed' || attemptedFailed.length > 0
+        ? 'danger'
+        : release.phase === 'cancelled'
+          ? 'warn'
+          : release.attemptedProjects.length > 0
+            ? 'warn'
+            : 'muted'
+  const releaseCanvas: ProductionCanvasStage = {
+    tone: releaseNodeTone,
+    statusLabel: releaseRunning
+      ? '发布中'
+      : releaseDone
+        ? '已发布'
+        : release.phase === 'failed'
+          ? '失败'
+          : release.phase === 'cancelled'
+            ? '已取消'
+            : release.attemptedProjects.length > 0
+              ? '待续发'
+              : '待开始',
+    primary: releaseRunning
+      ? '发布中'
+      : releaseDone
+        ? '已发布'
+        : release.phase === 'failed'
+          ? '发布失败'
+          : release.phase === 'cancelled'
+            ? '已取消'
+            : release.attemptedProjects.length > 0
+              ? '待续发'
+              : '待发布',
+    progress: showReleaseProgress
+      ? {
+        percent: releaseCanvasPercent,
+        tone: releaseDone ? 'ok' : release.phase === 'failed' || release.phase === 'cancelled' ? 'warn' : undefined,
+      }
+      : undefined,
+    note: releaseRunning
+      ? (runProgress.message || '等待发布输出')
+      : attemptedFailed.length > 0
+        ? `待重发：${attemptedFailed.map((item) => productionProjectLabel(item)).join('、')}`
+        : '管理端 → 算力端 → 门户端',
+    action: releaseRunning ? 'stop' : 'run',
+    actionDisabled: !releaseRunning && !canRunProduction,
+    actionTitle: releaseRunning
+      ? '停止正式发布'
+      : canRunProduction
+        ? (resendMode ? '局部重发所选项目' : '开始正式发布')
+        : runIssueText,
+    edgeActive: releaseDone,
+  }
+
+  const confirmNodeTone: ProductionCanvasStage['tone'] = gateAction === 'confirm'
+    ? 'active'
+    : completedPhase
+      ? 'ok'
+      : restoredPhase
+        ? 'warn'
+        : canFinalConfirm
+          ? 'active'
+          : attemptedFailed.length > 0
+            ? 'danger'
+            : release.gateOpen
+              ? 'warn'
+              : 'muted'
+  const confirmCanvas: ProductionCanvasStage = {
+    tone: confirmNodeTone,
+    statusLabel: completedPhase
+      ? '已完成'
+      : canFinalConfirm
+        ? '可解除'
+        : attemptedFailed.length > 0
+          ? '待重发'
+          : release.gateOpen
+            ? '等待发布'
+            : '未就绪',
+    primary: completedPhase
+      ? '本轮已完成'
+      : restoredPhase
+        ? '已恢复原始'
+        : canFinalConfirm
+          ? '可解除门禁'
+          : attemptedFailed.length > 0
+            ? '待重发成功'
+            : release.gateOpen
+              ? '等待发布'
+              : '未到确认',
+    checks: [
+      {
+        label: '门禁状态',
+        value: release.gateOpen ? '开启中' : completedPhase ? '已解除' : release.gatePrepared ? '已关闭' : '未准备',
+        ok: release.gateOpen || completedPhase,
+      },
+      {
+        label: '已尝试项目',
+        value: `${release.attemptedProjects.length} / ${PRODUCTION_PROJECTS.length}`,
+        ok: attemptedReady || completedPhase,
+      },
+    ],
+    note: completedPhase
+      ? '门禁已关闭，本轮结束'
+      : canFinalConfirm
+        ? '全部成功，核对后解除两端门禁'
+        : finalIssueText,
+    action: canFinalConfirm ? 'confirm' : null,
+    actionTitle: canFinalConfirm ? '确认解除门禁' : undefined,
+  }
+
+  const stages: Record<ProductionStageId, ProductionCanvasStage> = {
+    gate: gateCanvas,
+    build: buildCanvas,
+    artifact: artifactCanvas,
+    target: targetCanvas,
+    release: releaseCanvas,
+    confirm: confirmCanvas,
+  }
+
+  const stageSubtitle = (() => {
+    switch (selectedStage) {
+      case 'gate':
+        return `${productionPhaseLabel(release.phase)} · 已填写 ${gateCount} / ${PRODUCTION_GATE_FIELD_DEFS.length}`
+      case 'build':
+        return `已选 ${orderedSelected.length} / ${PRODUCTION_PROJECTS.length} · develop · prod-193`
+      case 'artifact':
+        return orderedSelected.length > 0
+          ? `${artifactReadySelected} / ${orderedSelected.length} 个已选项目就绪`
+          : '未选择发布项目'
+      case 'target':
+        return `通过 ${passedTargets} / ${targetChecks.length} 个正式目标`
+      case 'release':
+        return releaseRunning
+          ? `发布中 · ${Math.round(runPercent)}%`
+          : resendMode
+            ? '局部重发模式'
+            : '固定顺序串行发布'
+      case 'confirm':
+        return completedPhase
+          ? '本轮已完成'
+          : canFinalConfirm
+            ? '可解除门禁'
+            : '尚未满足解除条件'
+    }
+  })()
+
+  const releaseLogCount = release.logs.length
+  const buildLogCount = buildLogs.length
+  const activeLogCount = dockTab === 'release' ? releaseLogCount : buildLogCount
+  const dockRunning = dockTab === 'release' ? releaseRunning : Boolean(buildingId)
+  const dockProgress = dockTab === 'release'
+    ? (releaseRunning ? runPercent : attemptedReady || completedPhase ? 100 : attemptedStepPercent)
+    : buildPercent
+  const dockStage = dockTab === 'release'
+    ? (releaseRunning ? '正式发布' : productionPhaseLabel(release.phase))
+    : (buildingId ? buildStageLabel(buildProgress.stage) : '待开始')
+  const shownError = error || deploy.error
+  const shownNotice = notice || deploy.notice
+
   return (
-    <div class="pr-prod-panel">
-      <div class="pr-prod-envbar">
-        <div class="pr-prod-env-main">
-          <span class={`pr-prod-phase ${phaseTone(release.phase)}`}>
-            <IconShield />
-            {productionPhaseLabel(release.phase)}
-          </span>
-          <span class="pr-prod-env-item"><IconBranch /><code>develop</code></span>
-          <span class="pr-prod-env-item"><IconServer /><code>{PRODUCTION_HOST}</code></span>
-          <span class="pr-prod-env-item"><code>20122 / 20222</code></span>
-          <span class="pr-prod-env-item pr-prod-env-mode">
-            {client.embedded ? '宿主已连接' : '模拟数据'}
-          </span>
-        </div>
-        <div class="pr-prod-env-actions">
-          <span class="pr-prod-session" title="本轮门禁会话">
-            会话 <code>{release.sessionId || '—'}</code>
-          </span>
-          <button
-            class="pr-btn pr-btn-ghost pr-btn-sm"
-            type="button"
-            onClick={() => void reloadAll()}
-            disabled={refreshing || locked}
-          >
-            <IconRefresh />
-            <span>{refreshing ? '刷新中…' : '刷新'}</span>
-          </button>
-        </div>
-      </div>
-
-      {loading ? (
-        <div class="pr-prod-loading">
-          <QuietLoad label="读取正式发布状态与项目信息…" />
-        </div>
-      ) : (
-        <div class="pr-prod-scroll">
-          <div class="pr-prod-inner">
-            {error && (
-              <div class="pr-prod-banner is-error" role="alert">
-                <IconAlert />
-                <span>{error}</span>
-                <button type="button" class="pr-prod-banner-close" aria-label="关闭错误提示" onClick={() => setError('')}>
-                  <IconX />
-                </button>
-              </div>
-            )}
-            {notice && (
-              <div class="pr-prod-banner is-ok" role="status">
-                <IconCheck />
-                <span>{notice}</span>
-                <button type="button" class="pr-prod-banner-close" aria-label="关闭提示" onClick={() => setNotice('')}>
-                  <IconX />
-                </button>
-              </div>
-            )}
-
-            {release.phase === 'completed' && (
-              <div class="pr-prod-banner is-done" role="status">
-                <IconCheck />
-                <span>本轮正式环境部署结束，门禁已关闭。如需再次发布，请重新准备门禁开启新一轮流程。</span>
-              </div>
-            )}
-
-            <section class="pr-prod-section" aria-labelledby="pr-prod-projects-title">
-              <header class="pr-prod-section-head">
-                <div>
-                  <h2 id="pr-prod-projects-title">正式打包</h2>
-                  <p>只允许 develop 分支与 prod-193 预设。按需勾选要发布的项目，可只发布其中一部分；打包参数固定。</p>
-                </div>
-                <div class="pr-prod-section-meta">
-                  <span class={`pr-prod-chip ${orderedSelected.length ? 'is-ok' : 'is-warn'}`}>
-                    已选 {orderedSelected.length} / {PRODUCTION_PROJECTS.length}
-                  </span>
-                </div>
-              </header>
-
-              <div class="pr-prod-projects">
-                {PRODUCTION_PROJECTS.map((projectId) => {
-                  const project = projects.find((item) => item.id === projectId)
-                  const buildIssue = productionBuildValidation(project)
-                  const artifactIssue = productionArtifactValidation(project)
-                  const checked = selected.includes(projectId)
-                  const building = buildingId === projectId
-                  return (
-                    <div
-                      class={`pr-prod-project${checked ? ' is-selected' : ''}${project ? '' : ' is-missing'}`}
-                      key={projectId}
-                    >
-                      <div class="pr-prod-project-row">
-                        <label class="pr-prod-check">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            disabled={locked}
-                            onChange={() => toggleProject(projectId)}
-                          />
-                          <span class="pr-prod-project-name">
-                            <b>{productionProjectLabel(projectId)}</b>
-                            <code>{projectId}</code>
-                          </span>
-                        </label>
-
-                        <div class="pr-prod-project-meta">
-                          <span class={`pr-prod-chip${project?.branch === 'develop' ? ' is-ok' : ' is-danger'}`}>
-                            <IconBranch />
-                            <code>{project?.branch || '—'}</code>
-                          </span>
-                          <span class="pr-prod-chip">
-                            <code>{shortSha(project?.commit || '', 10) || '—'}</code>
-                          </span>
-                          {project?.dirty && (
-                            <span class="pr-prod-chip is-warn" title="工作区存在未提交改动，宿主不会因此阻止正式打包">
-                              <code>{project.dirtyFiles} 个未提交改动</code>
-                            </span>
-                          )}
-                          <span class={`pr-prod-chip${project?.zip ? ' is-ok' : ' is-danger'}`}>
-                            ZIP {project?.zip ? formatBytes(project.zip.bytes) : '缺失'}
-                          </span>
-                          {project?.sdkRequired && (
-                            <span class={`pr-prod-chip${project.sdkState === 'ready' && project.sdkZip ? ' is-ok' : ' is-danger'}`}>
-                              SDK {project.sdkZip && project.sdkState === 'ready' ? formatBytes(project.sdkZip.bytes) : (project.sdkState || '未就绪')}
-                            </span>
-                          )}
-                          <span class="pr-prod-project-path" title={project?.path}>
-                            {project?.path || '项目目录不存在'}
-                          </span>
-                        </div>
-
-                        <div class="pr-prod-project-action">
-                          {building ? (
-                            <>
-                              <span class="pr-prod-build-pct">{Math.round(buildPercent)}%</span>
-                              <button class="pr-btn pr-btn-danger pr-btn-sm" type="button" onClick={cancelBuild}>
-                                <IconStop />
-                                <span>取消打包</span>
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              class="pr-btn pr-btn-sm"
-                              type="button"
-                              onClick={() => void buildProject(projectId)}
-                              disabled={locked || Boolean(buildIssue) || !project}
-                              title={buildIssue || '按 prod-193 预设执行正式打包'}
-                            >
-                              <IconPackage />
-                              <span>正式打包</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {building && (
-                        <div class="pr-prod-buildbar">
-                          <div class="pr-prod-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(buildPercent)}>
-                            <i style={{ width: `${buildPercent}%` }} />
-                          </div>
-                          <span>{buildStageLabel(buildProgress.stage)} · {buildProgress.message}</span>
-                        </div>
-                      )}
-
-                      {!building && buildIssue && (
-                        <p class="pr-prod-project-issue is-danger">无法正式打包：{buildIssue}</p>
-                      )}
-                      {!building && !buildIssue && artifactIssue && (
-                        <p class="pr-prod-project-issue">发布产物未就绪：{artifactIssue}</p>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-
-            <section class="pr-prod-section" aria-labelledby="pr-prod-gate-title">
-              <header class="pr-prod-section-head">
-                <div>
-                  <h2 id="pr-prod-gate-title">门禁信息</h2>
-                  <p>
-                    先备份并关闭两端门禁，再编辑保存以下 6 个必填字段。字段不完整或修改未保存时不能开启门禁；
-                    准备前可恢复两端原始备份。
-                  </p>
-                </div>
-                <div class="pr-prod-section-meta">
-                  <span class={`pr-prod-chip${release.gatePrepared ? ' is-ok' : ''}`}>
-                    {release.gatePrepared ? '已备份并关闭' : '未准备'}
-                  </span>
-                  <span class={`pr-prod-chip${release.gateSaved ? ' is-ok' : ''}`}>
-                    {release.gateSaved ? '已保存' : '未保存'}
-                  </span>
-                  <span class={`pr-prod-chip${release.gateOpen ? ' is-danger' : release.gatePrepared ? ' is-ok' : ''}`}>
-                    {release.gateOpen ? '门禁已开启' : release.gatePrepared ? '门禁关闭中' : '门禁未变更'}
-                  </span>
-                  <span class={`pr-prod-chip${gateDirty ? ' is-warn' : gateComplete ? ' is-ok' : ''}`}>
-                    已填写 {gateCount} / {GATE_FIELD_DEFS.length}
-                  </span>
-                </div>
-              </header>
-
-              <div class="pr-prod-gate-paths">
-                <span>
-                  门禁目录
-                  <code>{PRODUCTION_GATE_DIR}</code>
-                </span>
-                <span class="pr-prod-copy-line">
-                  备份目录
-                  <code>{release.gateBackupDir || '—'}</code>
-                  <button
-                    class="pr-icon-btn pr-prod-copy-btn"
-                    type="button"
-                    aria-label="复制门禁备份目录"
-                    title="复制门禁备份目录"
-                    disabled={!release.gateBackupDir}
-                    onClick={() => void copyText(release.gateBackupDir, '备份目录')}
-                  >
-                    <IconCopy />
-                  </button>
-                </span>
-              </div>
-
-              <div class="pr-prod-gate-grid">
-                {GATE_FIELD_DEFS.map((field) => {
-                  const value = gateFields[field.key]
-                  const filled = Boolean(value.trim())
-                  return (
-                    <label
-                      class={`pr-field pr-prod-gate-field${field.multiline ? ' is-wide' : ''}${filled ? '' : ' is-empty'}`}
-                      key={field.key}
-                    >
-                      <span class="pr-prod-gate-label">
-                        <span>{field.label}<em class="pr-prod-req">必填</em></span>
-                        <code>{field.code}</code>
-                      </span>
-                      {field.multiline ? (
-                        <textarea
-                          value={value}
-                          rows={3}
-                          disabled={gateInputsLocked}
-                          placeholder={field.placeholder}
-                          onInput={(event) => updateGateField(field.key, (event.currentTarget as HTMLTextAreaElement).value)}
-                        />
-                      ) : (
-                        <input
-                          value={value}
-                          disabled={gateInputsLocked}
-                          placeholder={field.placeholder}
-                          onInput={(event) => updateGateField(field.key, (event.currentTarget as HTMLInputElement).value)}
-                        />
-                      )}
-                    </label>
-                  )
-                })}
-              </div>
-
-              <div class="pr-prod-gate-foot">
-                <div class="pr-prod-gate-hint">
-                  {!release.gatePrepared && '请先准备门禁：宿主会读取两端门禁 JSON、保存备份并关闭门禁。'}
-                  {release.gatePrepared && gateEditable && gateDirty && '门禁信息有未保存修改，保存后才会重新校验并允许开启门禁。'}
-                  {release.gatePrepared && gateEditable && !gateDirty && !gateComplete && `还有 ${GATE_FIELD_DEFS.length - gateCount} 个必填字段未填写。`}
-                  {release.gatePrepared && gateEditable && !gateDirty && gateComplete && release.gateSaved && release.gateValid && '必填字段完整且已保存，可以开启门禁。'}
-                  {release.gatePrepared && release.gateOpen && '门禁已开启；如需修改门禁信息，请先恢复原始备份或完成本轮部署。'}
-                </div>
-                <div class="pr-prod-gate-actions">
-                  <button
-                    class="pr-btn pr-btn-primary pr-btn-sm"
-                    type="button"
-                    onClick={() => void prepareGate()}
-                    disabled={!canPrepareGate}
-                    title={canPrepareGate ? '备份并关闭两端门禁' : '当前阶段不能准备门禁'}
-                  >
-                    <IconShield />
-                    <span>{gateAction === 'prepare' ? '准备中…' : '准备并关闭门禁'}</span>
-                  </button>
-                  <button
-                    class="pr-btn pr-btn-sm"
-                    type="button"
-                    onClick={() => void saveGate()}
-                    disabled={!canSaveGate}
-                    title={canSaveGate ? '把 6 个字段保存到两端门禁 JSON' : '当前不能保存门禁信息'}
-                  >
-                    <span>{gateAction === 'save' ? '保存中…' : '保存门禁信息'}</span>
-                  </button>
-                  <button
-                    class="pr-btn pr-btn-primary pr-btn-sm"
-                    type="button"
-                    onClick={() => void openGate()}
-                    disabled={!canOpenGate}
-                    title={openGateIssueText || '在两端开启门禁'}
-                  >
-                    <IconPlay />
-                    <span>{gateAction === 'open' ? '开启中…' : '开启门禁'}</span>
-                  </button>
-                  <button
-                    class="pr-btn pr-btn-danger pr-btn-sm"
-                    type="button"
-                    onClick={askRestoreGate}
-                    disabled={!canRestoreGate}
-                    title={canRestoreGate ? '恢复两端原始门禁 JSON 与 enabled 状态' : '当前没有可恢复的门禁备份'}
-                  >
-                    <IconRefresh />
-                    <span>{gateAction === 'restore' ? '恢复中…' : '恢复原始门禁'}</span>
-                  </button>
-                </div>
-              </div>
-              {!release.gateOpen && release.gatePrepared && openGateIssueText && (
-                <p class="pr-prod-gate-blocked"><IconAlert />{openGateIssueText}</p>
-              )}
-            </section>
-
-            <section class="pr-prod-section" aria-labelledby="pr-prod-targets-title">
-              <header class="pr-prod-section-head">
-                <div>
-                  <h2 id="pr-prod-targets-title">部署目标</h2>
-                  <p>
-                    固定发布到 {PRODUCTION_HOST} 的 20122 / 20222，共 6 个目标：每个项目在两端各一个。
-                    远端目录、SSH 指纹与登录凭据均需通过校验。
-                  </p>
-                </div>
-                <div class="pr-prod-section-meta">
-                  <span class={`pr-prod-chip${targetChecks.every((item) => item.ok) ? ' is-ok' : ' is-warn'}`}>
-                    通过 {targetChecks.filter((item) => item.ok).length} / {targetChecks.length}
-                  </span>
-                </div>
-              </header>
-              {deploy.error && (
-                <div class="pr-prod-banner is-error" role="alert">
-                  <IconAlert />
-                  <span>{deploy.error}</span>
-                  <button type="button" class="pr-prod-banner-close" aria-label="关闭目标错误提示" onClick={() => deploy.setError('')}>
-                    <IconX />
-                  </button>
-                </div>
-              )}
-              {deploy.loading ? (
-                <QuietLoad label="读取部署目标…" compact />
-              ) : (
-                <div class="pr-prod-targets">
-                  <div class="pr-prod-target-row pr-prod-target-head" aria-hidden="true">
-                    <span>项目</span>
-                    <span>端口</span>
-                    <span>目标与校验</span>
-                    <span>远端目录</span>
-                    <span />
-                  </div>
-                  {targetChecks.map((check) => {
-                    const existing = targetFor(check.projectId, check.port)
-                    return (
-                      <div class={`pr-prod-target-row${check.ok ? '' : ' is-bad'}`} key={`${check.projectId}-${check.port}`}>
-                        <span class="pr-prod-target-project">{productionProjectLabel(check.projectId)}</span>
-                        <code class="pr-prod-target-port">{check.port}</code>
-                        <span class="pr-prod-target-detail">
-                          {check.ok ? <IconCheck /> : <IconAlert />}
-                          <span>{check.detail}</span>
-                        </span>
-                        <code class="pr-prod-target-root">{PRODUCTION_REMOTE_ROOTS[check.projectId]}</code>
-                        <span class="pr-prod-target-action">
-                          <button
-                            class="pr-btn pr-btn-sm"
-                            type="button"
-                            onClick={() => editTarget(check.projectId, check.port)}
-                            disabled={locked}
-                          >
-                            <IconEdit />
-                            <span>{existing ? '编辑' : '新增'}</span>
-                          </button>
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-              <p class="pr-prod-target-foot">
-                SSH 密码只在“编辑目标”表单里录入并交给宿主用当前 Windows 用户的 DPAPI 加密保存，面板不会回显已保存的凭据；
-                首次连接需先读取并核对主机指纹。
-              </p>
-            </section>
-
-            <section class="pr-prod-section" aria-labelledby="pr-prod-steps-title">
-              <header class="pr-prod-section-head">
-                <div>
-                  <h2 id="pr-prod-steps-title">串行发布</h2>
-                  <p>{stepPhaseNote}</p>
-                </div>
-                <div class="pr-prod-section-meta">
-                  <span class="pr-prod-chip">固定顺序 管理端 → 算力端 → 门户端</span>
-                  <span class="pr-prod-chip">同项目 20122 → 20222</span>
-                </div>
-              </header>
-
-              <div class="pr-prod-steps">
-                <div class="pr-prod-step-row pr-prod-step-head" aria-hidden="true">
-                  <span>项目</span>
-                  <span>20122</span>
-                  <span>20222</span>
-                </div>
-                {PRODUCTION_PROJECTS.map((projectId) => {
-                  const attempted = release.attemptedProjects.includes(projectId)
-                  const isSelectedNow = orderedSelected.includes(projectId)
-                  return (
-                    <div class={`pr-prod-step-row${attempted ? ' is-attempted' : ''}${isSelectedNow ? ' is-picked' : ''}`} key={projectId}>
-                      <div class="pr-prod-step-project">
-                        <b>{productionProjectLabel(projectId)}</b>
-                        <small>
-                          {attempted ? '本轮已尝试' : '本轮未尝试'}
-                          {isSelectedNow ? ' · 本次已选' : ''}
-                        </small>
-                        <code>{PRODUCTION_REMOTE_ROOTS[projectId]}</code>
-                      </div>
-                      {PRODUCTION_PORTS.map((port) => {
-                        const step = productionStepFor(release, projectId, port)
-                        const status = step?.status || 'pending'
-                        const statusText = status === 'pending'
-                          ? (attempted ? '待执行' : '未尝试')
-                          : productionStepLabel(status)
-                        const duration = step?.startedMs && step?.finishedMs
-                          ? Math.max(0, step.finishedMs - step.startedMs)
-                          : null
-                        return (
-                          <div class={`pr-prod-step ${stepToneClass(status)}`} key={port}>
-                            <div class="pr-prod-step-top">
-                              <span class="pr-prod-step-state">
-                                <code class="pr-prod-step-port">{port}</code>
-                                <span class="pr-prod-step-badge">{statusText}</span>
-                              </span>
-                              <code class="pr-prod-step-sha" title={step?.sha256 || ''}>{step?.sha256 ? shortSha(step.sha256, 16) : '—'}</code>
-                            </div>
-                            {projectId === 'computing' && (
-                              <div class="pr-prod-step-sub">
-                                SDK <code title={step?.sdkSha256 || ''}>{step?.sdkSha256 ? shortSha(step.sdkSha256, 16) : '—'}</code>
-                              </div>
-                            )}
-                            {step?.error && (
-                              <p class="pr-prod-step-error">{step.error}</p>
-                            )}
-                            <div class="pr-prod-step-times">
-                              <span>开始 {step?.startedMs ? formatClock(step.startedMs) : '—'}</span>
-                              <span>结束 {step?.finishedMs ? formatClock(step.finishedMs) : '—'}</span>
-                              {duration !== null && <span>{duration} ms</span>}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )
-                })}
-              </div>
-
-              {attemptedFailed.length > 0 && (
-                <p class="pr-prod-resend-hint">
-                  <IconAlert />
-                  以下已尝试项目尚未全部成功：{attemptedFailed.map((item) => productionProjectLabel(item)).join('、')}。
-                  保持门禁开启，勾选这些项目后局部重发，全部成功后才能最终确认解除门禁。
-                </p>
-              )}
-
-              {running && (
-                <div class="pr-prod-runbar">
-                  <div class="pr-prod-progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(runPercent)}>
-                    <i style={{ width: `${runPercent}%` }} />
-                  </div>
-                  <span>{runProgress.message || '正式发布进行中…'} · {Math.round(runPercent)}%</span>
-                </div>
-              )}
-            </section>
-
-            <section class="pr-prod-section pr-prod-log-section" aria-labelledby="pr-prod-log-title">
-              <header class="pr-prod-section-head">
-                <div>
-                  <h2 id="pr-prod-log-title">运行输出</h2>
-                  <p>正式发布日志由宿主持久化；打包输出只保留本次面板会话内的最近记录。</p>
-                </div>
-                <div class="pr-prod-log-tabs" role="tablist" aria-label="运行输出">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={logTab === 'release'}
-                    class={`pr-prod-log-tab${logTab === 'release' ? ' is-active' : ''}`}
-                    onClick={() => setLogTab('release')}
-                  >
-                    正式发布日志 <em>{releaseLogCount}</em>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={logTab === 'build'}
-                    class={`pr-prod-log-tab${logTab === 'build' ? ' is-active' : ''}`}
-                    onClick={() => setLogTab('build')}
-                  >
-                    打包输出 <em>{buildLogCount}</em>
-                  </button>
-                </div>
-              </header>
-              <div
-                ref={logBoxRef}
-                class="pr-prod-log"
-                aria-live="polite"
-                onScroll={(event) => {
-                  const element = event.currentTarget as HTMLDivElement
-                  logStickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
-                }}
+    <div class="pr-prod-panel" hidden={!active}>
+      <section class="wf-canvas-stage pr-canvas-pane" aria-label="正式发布工作流">
+        <div class="wf-content-toolbar pr-flowbar">
+          <div class="wf-tabs pr-flow-tabs" role="tablist" aria-label="正式流">
+            <span class="pr-flow-label">正式流</span>
+            <button type="button" role="tab" aria-selected="true" class="wf-tab pr-flow-tab is-active">
+              193 正式流
+            </button>
+            <span class="pr-prod-flow-note">管理端 → 算力端 → 门户端 · 同项目 20122 → 20222</span>
+          </div>
+          <div class="pr-flow-tools">
+            <span class={`pr-prod-phase ${productionPhaseTone(release.phase)}`} title="本轮阶段">
+              <IconShield />
+              {productionPhaseLabel(release.phase)}
+            </span>
+            <button
+              class="wf-btn wf-btn-ghost pr-btn pr-btn-ghost"
+              type="button"
+              onClick={() => void reloadAll()}
+              disabled={refreshing || locked}
+            >
+              <IconRefresh />
+              <span>{refreshing ? '刷新中…' : '刷新'}</span>
+            </button>
+            {releaseRunning ? (
+              <button
+                class="wf-btn wf-btn-danger pr-btn pr-btn-danger"
+                type="button"
+                onClick={() => void cancelProduction()}
+                disabled={cancelling}
               >
-                {activeLogs === 0 ? (
-                  <div class="pr-prod-log-empty">
-                    <IconTerminal />
-                    <span>
-                      {logTab === 'release'
-                        ? '还没有正式发布日志，准备门禁或开始发布后会显示在这里。'
-                        : `还没有打包输出${buildTargetId ? `（${productionProjectLabel(buildTargetId)}）` : ''}，开始正式打包后会实时显示在这里。`}
-                    </span>
+                <IconStop />
+                <span>{cancelling ? '正在取消…' : '停止流程'}</span>
+              </button>
+            ) : (
+              <button
+                class="wf-btn wf-btn-primary pr-btn pr-btn-primary"
+                type="button"
+                onClick={() => void startProduction()}
+                disabled={!canRunProduction}
+                title={canRunProduction ? (resendMode ? '局部重发所选项目' : '开始正式发布') : runIssueText}
+              >
+                <IconPlay />
+                <span>{resendMode ? '局部重发' : '开始正式发布'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loading && (
+          <div class="pr-prod-loading">
+            <QuietLoad label="读取正式发布状态与项目信息…" />
+          </div>
+        )}
+        {shownError && (
+          <div class="pr-alert" role="alert">
+            <span class="pr-alert-icon"><IconX /></span>
+            <span class="pr-alert-text">{shownError}</span>
+            <button
+              class="wf-btn wf-btn-ghost wf-btn-sm"
+              type="button"
+              onClick={() => {
+                setError('')
+                deploy.setError('')
+              }}
+            >
+              关闭
+            </button>
+          </div>
+        )}
+        {shownNotice && <div class="pr-toast" role="status">{shownNotice}</div>}
+
+        <div class="pr-canvas-mount">
+          <ProductionFlowCanvas
+            selected={inspectorOpen ? selectedStage : null}
+            onSelect={(id) => {
+              setSelectedStage(id)
+              setInspectorOpen(true)
+            }}
+            stages={stages}
+            flowing={releaseRunning}
+            onRun={() => void startProduction()}
+            onStop={() => void cancelProduction()}
+            onBuildStop={cancelBuild}
+            onConfirm={askFinalConfirm}
+          />
+        </div>
+      </section>
+
+      {inspectorOpen && (
+        <button
+          class="pr-inspector-scrim"
+          type="button"
+          aria-label="关闭检查器"
+          onClick={() => setInspectorOpen(false)}
+        />
+      )}
+
+      {inspectorOpen && (
+        <ProductionInspector
+          stage={selectedStage}
+          subtitle={stageSubtitle}
+          onClose={() => setInspectorOpen(false)}
+          release={release}
+          gateFields={gateFields}
+          gateDirty={gateDirty}
+          gateCount={gateCount}
+          gateComplete={gateComplete}
+          gateEditable={gateEditable}
+          gateInputsLocked={gateInputsLocked}
+          gateAction={gateAction}
+          canPrepareGate={canPrepareGate}
+          canSaveGate={canSaveGate}
+          canOpenGate={canOpenGate}
+          canRestoreGate={canRestoreGate}
+          openGateIssueText={openGateIssueText}
+          onUpdateGateField={updateGateField}
+          onPrepareGate={() => void prepareGate()}
+          onSaveGate={() => void saveGate()}
+          onOpenGate={() => void openGate()}
+          onRestoreGate={askRestoreGate}
+          onCopyText={(value, label) => void copyText(value, label)}
+          projects={projects}
+          selected={orderedSelected}
+          locked={locked}
+          buildingId={buildingId}
+          buildProgress={buildProgress}
+          buildPercent={buildPercent}
+          onToggleProject={toggleProject}
+          onBuildProject={(projectId) => void buildProject(projectId)}
+          onCancelBuild={cancelBuild}
+          targets={deploy.state.targets}
+          targetsLoading={deploy.loading}
+          targetChecks={targetChecks}
+          onEditTarget={editTarget}
+          running={releaseRunning}
+          cancelling={cancelling}
+          runProgress={runProgress}
+          runPercent={runPercent}
+          resendMode={resendMode}
+          attemptedFailed={attemptedFailed}
+          canRunProduction={canRunProduction}
+          runIssueText={runIssueText}
+          stepPhaseNote={stepPhaseNote}
+          onStartProduction={() => void startProduction()}
+          onCancelProduction={() => void cancelProduction()}
+          canFinalConfirm={canFinalConfirm}
+          finalIssueText={finalIssueText}
+          onAskFinalConfirm={askFinalConfirm}
+        />
+      )}
+
+          <section class={`wf-dock pr-dock ${dockOpen ? 'is-open' : 'is-collapsed'}`}>
+            <header class="pr-dock-head">
+              <div class="wf-tabs pr-dock-tabs" role="tablist" aria-label="运行日志">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dockTab === 'release'}
+                  class={`wf-tab${dockTab === 'release' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDockTab('release')
+                    setDockOpen(true)
+                  }}
+                >
+                  正式发布日志 <em>{releaseLogCount}</em>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dockTab === 'build'}
+                  class={`wf-tab${dockTab === 'build' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDockTab('build')
+                    setDockOpen(true)
+                  }}
+                >
+                  打包日志 <em>{buildLogCount}</em>
+                </button>
+              </div>
+              <div class="pr-dock-tools">
+                {(dockRunning || dockProgress > 0) && (
+                  <span class="pr-dock-stage">{dockStage} · {Math.round(dockProgress)}%</span>
+                )}
+                <button
+                  class="wf-icon-btn pr-icon-btn"
+                  type="button"
+                  aria-label={dockOpen ? '收起运行日志' : '展开运行日志'}
+                  aria-expanded={dockOpen}
+                  onClick={() => setDockOpen((value) => !value)}
+                >
+                  <IconChevronDown />
+                </button>
+              </div>
+            </header>
+            {dockOpen && (
+              <div
+                ref={logFollow.ref}
+                class="pr-console"
+                aria-live="polite"
+                onScroll={logFollow.onScroll}
+              >
+                {activeLogCount === 0 ? (
+                  <div class="pr-console-empty">
+                    {dockTab === 'release'
+                      ? '还没有正式发布日志，准备门禁或开始发布后会显示在这里。'
+                      : `还没有打包输出${buildTargetId ? `（${productionProjectLabel(buildTargetId)}）` : ''}，开始正式打包后会实时显示在这里。`}
                   </div>
-                ) : logTab === 'release' ? (
+                ) : dockTab === 'release' ? (
                   release.logs.map((line, index) => (
-                    <div class="pr-prod-log-line" key={`${index}-${line.slice(0, 24)}`}>
-                      <span class="pr-prod-log-index">{String(index + 1).padStart(3, '0')}</span>
+                    <div class="pr-log" key={`${index}-${line.slice(0, 24)}`}>
+                      <span class="pr-log-index">{String(index + 1).padStart(3, '0')}</span>
                       <span>{line}</span>
                     </div>
                   ))
                 ) : (
                   buildLogs.map((entry, index) => (
-                    <div class={`pr-prod-log-line${entry.stream === 'stderr' ? ' is-err' : ''}`} key={`${index}-${entry.line.slice(0, 24)}`}>
-                      <span class="pr-prod-log-index">{String(index + 1).padStart(3, '0')}</span>
+                    <div class={`pr-log${entry.stream === 'stderr' ? ' is-err' : ''}`} key={`${index}-${entry.line.slice(0, 24)}`}>
+                      <span class="pr-log-index">{String(index + 1).padStart(3, '0')}</span>
                       <span>{entry.line}</span>
                     </div>
                   ))
                 )}
               </div>
-            </section>
-          </div>
-        </div>
-      )}
-
-      <footer class="pr-prod-actionbar">
-        <div class="pr-prod-action-info">
-          <span class={`pr-prod-phase ${phaseTone(release.phase)}`}>
-            <IconShield />
-            {productionPhaseLabel(release.phase)}
-          </span>
-          <div class="pr-prod-action-text">
-            <b>
-              {resendMode ? '局部重发' : '正式发布'}
-              {' · '}
-              {orderedSelected.length
-                ? orderedSelected.map((item) => productionProjectLabel(item)).join(' → ')
-                : '未选择项目'}
-            </b>
-            <span>
-              {running
-                ? (cancelling ? '正在取消，等待当前步骤收尾…' : '串行发布进行中…')
-                : canRunProduction
-                  ? (resendMode ? '只发布本次勾选的项目，已尝试项目全部成功后才能解除门禁。' : '将在已开启门禁的前提下按固定顺序串行发布。')
-                  : runIssueText}
-            </span>
-          </div>
-        </div>
-        <div class="pr-prod-action-buttons">
-          {(running || release.phase === 'deploying') && (
-            <button
-              class="pr-btn pr-btn-danger"
-              type="button"
-              onClick={() => void cancelProduction()}
-              disabled={cancelling}
-            >
-              <IconStop />
-              <span>{cancelling ? '取消中…' : '取消发布'}</span>
-            </button>
-          )}
-          <button
-            class="pr-btn pr-btn-primary"
-            type="button"
-            onClick={() => void startProduction()}
-            disabled={!canRunProduction}
-            title={runIssueText || (resendMode ? '局部重发所选项目' : '开始正式发布')}
-          >
-            <IconPlay />
-            <span>{running ? '发布中…' : resendMode ? '局部重发所选项目' : '开始正式发布'}</span>
-          </button>
-          <button
-            class="pr-btn pr-btn-danger pr-prod-confirm-btn"
-            type="button"
-            onClick={askFinalConfirm}
-            disabled={!canFinalConfirm}
-            title={finalIssueText || '确认解除两端门禁并结束本轮正式部署'}
-          >
-            <IconShield />
-            <span>{gateAction === 'confirm' ? '解除中…' : '最终确认并解除门禁'}</span>
-          </button>
-        </div>
-      </footer>
+            )}
+      </section>
 
       <DeployTargetDrawer
         open={deploy.editing}
@@ -1340,13 +1270,6 @@ export function ProductionPanel({ onBusyChange }: Props) {
         request={confirm}
         onCancel={() => setConfirm(null)}
         onConfirm={runConfirm}
-      />
-
-      <ConfirmDialog
-        request={deploy.confirmRequest}
-        busy={deploy.busy}
-        onCancel={() => deploy.setConfirmRequest(null)}
-        onConfirm={deploy.runConfirm}
       />
     </div>
   )

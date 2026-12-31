@@ -87,12 +87,12 @@ export function ConfirmDialog({ request, busy, onCancel, onConfirm }: Props) {
         <h3 id="pr-confirm-title">{request.title}</h3>
         {request.detail && <p id="pr-confirm-detail">{request.detail}</p>}
         <footer>
-          <button ref={cancelRef} type="button" class="pr-btn" onClick={onCancel} disabled={busy}>
+          <button ref={cancelRef} type="button" class="wf-btn pr-btn" onClick={onCancel} disabled={busy}>
             {request.cancelLabel ?? '取消'}
           </button>
           <button
             type="button"
-            class={`pr-btn ${request.tone === 'danger' ? 'pr-btn-danger' : 'pr-btn-primary'}`}
+            class={`wf-btn pr-btn ${request.tone === 'danger' ? 'wf-btn-danger pr-btn-danger' : 'wf-btn-primary pr-btn-primary'}`}
             onClick={onConfirm}
             disabled={busy}
           >

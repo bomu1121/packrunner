@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'preact/hooks'
+import { useLayoutEffect, useRef } from 'preact/hooks'
 import type { JSX } from 'preact'
 import type {
   BranchList,
   BreakpointId,
   BuildResult,
+  DeployTarget,
   FlowPrefs,
   ModuleId,
   PackPreset,
@@ -91,6 +92,10 @@ interface Props {
   onCopy: (path: string) => void
   artifact: CanvasArtifact
   deploy: DeployController
+  targetOptions?: DeployTarget[]
+  modules?: ModuleId[]
+  onSelectModule?: (id: ModuleId) => void
+  onSelectTarget?: (id: string) => void
   chainRunning: boolean
   pausedAt: BreakpointId | null
   onDeploy: () => void
@@ -180,13 +185,17 @@ export function Inspector({
   onCopy,
   artifact,
   deploy,
+  targetOptions,
+  modules,
+  onSelectModule,
+  onSelectTarget,
   chainRunning,
   pausedAt,
   onDeploy,
   onOpenTargetDrawer,
 }: Props) {
   const bodyRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }, [module])
 
@@ -249,7 +258,7 @@ export function Inspector({
               onChange={onBranchChoice}
             />
             <button
-              class="pr-btn"
+              class="wf-btn pr-btn"
               type="button"
               onClick={onSwitchBranch}
               disabled={branchLocked || !branchChoice || branchChoice === project?.branch}
@@ -362,13 +371,13 @@ export function Inspector({
               <p class="pr-insp-note">{preset?.note || '使用项目固定预设脚本。'}</p>
             </div>
             {buildRunning ? (
-              <button class="pr-btn pr-btn-danger" type="button" onClick={onCancelBuild}>
+              <button class="wf-btn wf-btn-danger pr-btn pr-btn-danger" type="button" onClick={onCancelBuild}>
                 <IconStop />
                 取消
               </button>
             ) : (
               <button
-                class="pr-btn pr-btn-primary"
+                class="wf-btn wf-btn-primary pr-btn pr-btn-primary"
                 type="button"
                 disabled={!project?.exists || !preset || deploy.running || !buildInteractive}
                 onClick={onBuild}
@@ -423,7 +432,7 @@ export function Inspector({
                 <b>{project?.name || buildResult.projectId} · dist.zip</b>
                 <small title={buildResult.zipPath}>{buildResult.zipPath}</small>
               </div>
-              <button class="pr-icon-btn" type="button" aria-label="复制 ZIP 路径" title="复制 ZIP 路径" onClick={() => onCopy(buildResult.zipPath)}>
+              <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="复制 ZIP 路径" title="复制 ZIP 路径" onClick={() => onCopy(buildResult.zipPath)}>
                 <IconCopy />
               </button>
             </div>
@@ -434,7 +443,7 @@ export function Inspector({
                   <b>{project?.name || buildResult.projectId} · dist-portal-auth-sdk.zip</b>
                   <small title={buildResult.sdk.path}>{buildResult.sdk.path}</small>
                 </div>
-                <button class="pr-icon-btn" type="button" aria-label="复制 SDK ZIP 路径" title="复制 SDK ZIP 路径" onClick={() => onCopy(buildResult.sdk!.path)}>
+                <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="复制 SDK ZIP 路径" title="复制 SDK ZIP 路径" onClick={() => onCopy(buildResult.sdk!.path)}>
                   <IconCopy />
                 </button>
               </div>
@@ -457,7 +466,7 @@ export function Inspector({
               <p class="pr-insp-note is-warn" key={warning}>{warning}</p>
             ))}
             <div class="pr-insp-actions">
-              <button class="pr-btn" type="button" onClick={onReveal}>
+              <button class="wf-btn pr-btn" type="button" onClick={onReveal}>
                 <IconFolder />
                 打开所在文件夹
               </button>
@@ -472,7 +481,7 @@ export function Inspector({
                 <b>{project?.name || '当前项目'} · dist.zip</b>
                 <small title={existingZip.path}>{existingZip.path}</small>
               </div>
-              <button class="pr-icon-btn" type="button" aria-label="复制 ZIP 路径" title="复制 ZIP 路径" onClick={() => onCopy(existingZip.path)}>
+              <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="复制 ZIP 路径" title="复制 ZIP 路径" onClick={() => onCopy(existingZip.path)}>
                 <IconCopy />
               </button>
             </div>
@@ -481,7 +490,7 @@ export function Inspector({
               <div><dt>生成时间</dt><dd>{formatClock(existingZip.modifiedMs)}</dd></div>
             </dl>
             <div class="pr-insp-actions">
-              <button class="pr-btn" type="button" onClick={onReveal}>
+              <button class="wf-btn pr-btn" type="button" onClick={onReveal}>
                 <IconFolder />
                 打开所在文件夹
               </button>
@@ -533,6 +542,7 @@ export function Inspector({
   }
 
   function renderTarget(): JSX.Element {
+    const options = targetOptions || deploy.state.targets
     return (
       <>
         <section class="pr-insp-section">
@@ -541,28 +551,28 @@ export function Inspector({
             <SelectMenu
               ariaLabel="已保存目标"
               value={target?.id || ''}
-              options={deploy.state.targets.map((item) => ({
+              options={options.map((item) => ({
                 value: item.id,
                 label: `${item.name} · ${item.username}@${item.host} · ${deployProjectLabel(item.projectId)}${project?.id && !targetCompatible && item.id === target?.id ? '（不匹配）' : ''}`,
               }))}
               placeholder={deploy.loading ? '读取目标…' : '还没有目标'}
               disabled={deploy.busy}
-              onChange={deploy.setTargetId}
+              onChange={onSelectTarget || deploy.setTargetId}
             />
           </div>
           <div class="pr-insp-actions">
-            <button class="pr-btn" type="button" onClick={deploy.openNew} disabled={deploy.busy}>
+            <button class="wf-btn pr-btn" type="button" onClick={deploy.openNew} disabled={deploy.busy}>
               <IconPlus />
               新增
             </button>
-            <button class="pr-btn" type="button" onClick={() => void deploy.duplicateTarget()} disabled={deploy.busy || !target}>
+            <button class="wf-btn pr-btn" type="button" onClick={() => void deploy.duplicateTarget()} disabled={deploy.busy || !target}>
               复制
             </button>
-            <button class="pr-btn" type="button" onClick={() => target && deploy.openEdit(target)} disabled={deploy.busy || !target}>
+            <button class="wf-btn pr-btn" type="button" onClick={() => target && deploy.openEdit(target)} disabled={deploy.busy || !target}>
               <IconEdit />
               编辑
             </button>
-            <button class="pr-btn pr-btn-ghost" type="button" onClick={() => void deploy.refresh()} disabled={deploy.busy}>
+            <button class="wf-btn wf-btn-ghost pr-btn pr-btn-ghost" type="button" onClick={() => void deploy.refresh()} disabled={deploy.busy}>
               <IconRefresh />
             </button>
           </div>
@@ -597,7 +607,7 @@ export function Inspector({
               <section class="pr-insp-section">
                 <p class="pr-insp-note is-warn">{targetMismatchText(project?.id, target)}</p>
                 <div class="pr-insp-actions">
-                  <button class="pr-btn pr-btn-sm" type="button" onClick={() => void deploy.duplicateForCurrentProject()} disabled={deploy.busy}>
+                  <button class="wf-btn wf-btn-sm pr-btn pr-btn-sm" type="button" onClick={() => void deploy.duplicateForCurrentProject()} disabled={deploy.busy}>
                     复制为{deployProjectLabel(project?.id)}目标
                   </button>
                 </div>
@@ -608,7 +618,7 @@ export function Inspector({
           <section class="pr-insp-section">
             <p class="pr-insp-note">还没有部署目标。新增后先读取并确认主机指纹，再保存。</p>
             <div class="pr-insp-actions">
-              <button class="pr-btn pr-btn-primary" type="button" onClick={deploy.openNew}>
+              <button class="wf-btn wf-btn-primary pr-btn pr-btn-primary" type="button" onClick={deploy.openNew}>
                 <IconPlus />
                 新增目标
               </button>
@@ -633,13 +643,13 @@ export function Inspector({
               </p>
             </div>
             {deploy.running ? (
-              <button class="pr-btn pr-btn-danger" type="button" onClick={deploy.cancel}>
+              <button class="wf-btn wf-btn-danger pr-btn pr-btn-danger" type="button" onClick={deploy.cancel}>
                 <IconStop />
                 取消
               </button>
             ) : (
               <button
-                class="pr-btn pr-btn-primary"
+                class="wf-btn wf-btn-primary pr-btn pr-btn-primary"
                 type="button"
                 disabled={!target || !deployInteractive}
                 onClick={onDeploy}
@@ -665,7 +675,7 @@ export function Inspector({
           )}
           {target && (
             <div class="pr-insp-actions">
-              <button class="pr-btn pr-btn-ghost pr-btn-sm" type="button" onClick={onOpenTargetDrawer}>
+              <button class="wf-btn wf-btn-ghost wf-btn-sm pr-btn pr-btn-ghost pr-btn-sm" type="button" onClick={onOpenTargetDrawer}>
                 <IconEdit />
                 编辑目标
               </button>
@@ -760,17 +770,37 @@ export function Inspector({
   }
 
   return (
-    <aside class="pr-inspector" aria-label={`${TITLES[module]}检查器`}>
+    <aside class="wf-inspector pr-inspector" aria-label={`${TITLES[module]}检查器`}>
       <header class="pr-insp-head">
         <span class="pr-insp-icon"><Icon /></span>
         <div class="pr-insp-title">
           <b>{TITLES[module]}</b>
           <span>{statusText}</span>
         </div>
-        <button class="pr-icon-btn" type="button" aria-label="关闭检查器" title="关闭检查器" onClick={onClose}>
+        <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="关闭检查器" title="关闭检查器" onClick={onClose}>
           <IconClose />
         </button>
       </header>
+      {modules && modules.length > 0 && onSelectModule && (
+        <nav class="pr-insp-nav" aria-label="检查器模块">
+          {modules.map((id) => {
+            const NavIcon = ICONS[id]
+            return (
+              <button
+                key={id}
+                type="button"
+                class={`pr-insp-nav-item${id === module ? ' is-active' : ''}`}
+                aria-current={id === module ? 'page' : undefined}
+                title={TITLES[id]}
+                onClick={() => onSelectModule(id)}
+              >
+                <NavIcon />
+                <span>{TITLES[id]}</span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
       <div class="pr-insp-body" ref={bodyRef}>{renderBody()}</div>
     </aside>
   )

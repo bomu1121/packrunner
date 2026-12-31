@@ -244,6 +244,26 @@ export function IconClose() {
   return <IconX />
 }
 
+export function IconLock() {
+  return (
+    <Svg>
+      <rect x="3.4" y="7" width="9.2" height="6.4" rx="1.5" />
+      <path d="M5.5 7V5.3a2.5 2.5 0 0 1 5 0V7" />
+      <path d="M8 9.6v1.3" />
+    </Svg>
+  )
+}
+
+export function IconUnlock() {
+  return (
+    <Svg>
+      <rect x="3.4" y="7" width="9.2" height="6.4" rx="1.5" />
+      <path d="M5.5 7V5.3a2.5 2.5 0 0 1 4.8-1" />
+      <path d="M8 9.6v1.3" />
+    </Svg>
+  )
+}
+
 export function IconArrowRight() {
   return (
     <Svg>

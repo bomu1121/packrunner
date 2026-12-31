@@ -4,13 +4,20 @@
   .pr-head-branch {
     max-width: 160px;
   }
-
-  .pr-inspector {
-    width: 264px;
-  }
 }
 
 @media (max-width: 1180px) {
+  /* Inspector becomes a floating sheet here, so the shared grid must stop
+   * reserving its column even while has-inspector is present. */
+  .pr-shell.wf-workbench.is-canvas.has-inspector {
+    grid-template-areas:
+      "commandbar"
+      "stage"
+      "dock";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--wf-commandbar-h) minmax(0, 1fr) auto;
+  }
+
   .pr-inspector-scrim {
     position: absolute;
     inset: 0;
@@ -63,10 +70,6 @@
     padding: 0 8px;
   }
 
-  .pr-brand > b {
-    display: none;
-  }
-
   .pr-project-switch.pr-select {
     width: 138px;
   }
@@ -86,7 +89,7 @@
   }
 
   .pr-flowbar {
-    padding: 0 8px;
+    padding-inline: 8px;
     gap: 6px;
   }
 

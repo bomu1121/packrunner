@@ -2,28 +2,31 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { applyThemeTokens, type PaneTheme } from './lib/wensu-pane'
 import * as client from './lib/client'
 import { useDeploy } from './lib/useDeploy'
-import { FlowCanvas, type CanvasArtifact, type CanvasBuild, type CanvasDeploy } from './components/FlowCanvas'
+import { useLogFollow } from './lib/log-follow'
+import type { CanvasArtifact } from './components/FlowCanvas'
 import { Inspector } from './components/Inspector'
 import { RecordsDrawer } from './components/RecordsDrawer'
 import { DeployTargetDrawer } from './components/DeployTargetDrawer'
 import { ConfirmDialog } from './components/ConfirmDialog'
-import { SelectMenu } from './components/SelectMenu'
 import { ProductionPanel } from './components/ProductionPanel'
+import {
+  ServerCanvas,
+  type BuildableServerRow,
+  type OperationBatchView,
+} from './components/ServerCanvas'
+import { ServerTabs } from './components/ServerTabs'
 import { deployStageLabel, formatBytes } from './components/deploy-format'
 import {
-  IconBlocks,
   IconBranch,
   IconChevronDown,
-  IconFlag,
   IconHistory,
-  IconPackage,
-  IconPlay,
   IconRefresh,
-  IconShield,
-  IconStop,
+  IconSliders,
   IconX,
 } from './components/icons'
-import { activeModules, flowKey, flowLabel, orderedPresets, resolveFlowPrefs } from './workflow'
+import { buildServerView, isWorkbenchTarget, type ServerGroup, type ServerRow } from './lib/servers'
+import { productionTargetChecks } from './lib/production'
+import { flowKey, orderedPresets, resolveFlowPrefs } from './workflow'
 import type {
   BranchList,
   BreakpointId,
@@ -37,11 +40,11 @@ import type {
   PackProject,
 } from './types'
 
-type WorkbenchMode = 'workbench' | 'production'
-
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
+
+const WORKBENCH_MODULES: ModuleId[] = ['workspace', 'config', 'build', 'artifact', 'target', 'release']
 
 function stageLabel(stage: string): string {
   switch (stage) {
@@ -69,27 +72,18 @@ function stageLabel(stage: string): string {
   }
 }
 
-function defaultPreset(project: PackProject | undefined): PackPreset | undefined {
-  if (!project) return undefined
-  return project.presets.find((item) => item.id === 'prod-193') || project.presets[0]
-}
-
 function isHistoryItem(value: unknown): value is HistoryItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const row = value as Record<string, unknown>
   return typeof row.id === 'string' && typeof row.projectId === 'string' && typeof row.zipPath === 'string'
 }
 
-function projectState(project: PackProject): 'ready' | 'dirty' | 'empty' | 'missing' {
-  if (!project.exists) return 'missing'
-  if (project.dirty) return 'dirty'
-  if (project.zip) return 'ready'
-  return 'empty'
-}
-
 export function App() {
-  const [mode, setMode] = useState<WorkbenchMode>('workbench')
+  const [productionActive, setProductionActive] = useState(false)
+  const [productionMounted, setProductionMounted] = useState(false)
   const [productionBusy, setProductionBusy] = useState(false)
+  const [productionInspectorOpen, setProductionInspectorOpen] = useState(() => window.innerWidth > 1180)
+  const [activeServerId, setActiveServerId] = useState('')
   const [theme, setTheme] = useState<PaneTheme | null>(null)
   const [active, setActive] = useState(true)
   const [projects, setProjects] = useState<PackProject[]>([])
@@ -105,13 +99,13 @@ export function App() {
   const [openWhenDone, setOpenWhenDone] = useState(false)
   const [flowPrefs, setFlowPrefs] = useState<Record<string, FlowPrefs>>({})
   const [running, setRunning] = useState(false)
+  const [buildBatch, setBuildBatch] = useState<OperationBatchView | null>(null)
   const [progress, setProgress] = useState<BuildProgress>({ stage: '', percent: 0, message: '' })
   const [logs, setLogs] = useState<BuildLogEntry[]>([])
   const [result, setResult] = useState<BuildResult | null>(null)
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [selectedModule, setSelectedModule] = useState<ModuleId>('build')
   const [inspectorOpen, setInspectorOpen] = useState(() => window.innerWidth > 1180)
-  const [modulesOpen, setModulesOpen] = useState(false)
   const [recordsOpen, setRecordsOpen] = useState(false)
   const [dockTab, setDockTab] = useState<'build' | 'deploy'>('build')
   const [dockOpen, setDockOpen] = useState(true)
@@ -121,14 +115,12 @@ export function App() {
   const [notice, setNotice] = useState('')
   const [booted, setBooted] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
-  const consoleRef = useRef<HTMLDivElement | null>(null)
-  const consoleStickRef = useRef(true)
-  const consoleViewKeyRef = useRef('')
-  const flowTabsRef = useRef<HTMLDivElement | null>(null)
+  const batchCancelRef = useRef(false)
   const pauseResolverRef = useRef<((cont: boolean) => void) | null>(null)
   const chainAbortRef = useRef(false)
-  const modulesPopRef = useRef<HTMLDivElement | null>(null)
   const noticeTimerRef = useRef(0)
+  const activeIdRef = useRef(activeId)
+  activeIdRef.current = activeId
 
   const project = useMemo(
     () => projects.find((item) => item.id === activeId) || projects[0],
@@ -136,16 +128,53 @@ export function App() {
   )
   const preset = useMemo(() => {
     if (!project) return undefined
-    return project.presets.find((item) => item.id === presetByProject[project.id]) || defaultPreset(project)
+    const list = orderedPresets(project)
+    const saved = list.find((item) => item.id === presetByProject[project.id])
+    return saved || list.find((item) => item.id === 'prod-193') || list[0]
   }, [project, presetByProject])
-  const deploy = useDeploy(project, preset?.id, running)
+  const deploy = useDeploy(project, preset?.id, running, isWorkbenchTarget)
   const deployRef = useRef(deploy)
   deployRef.current = deploy
+  const logFollow = useLogFollow(`${dockTab}:${dockOpen}`, [logs.length, deploy.logs.length])
+
+  const presetByTarget = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const item of deploy.state.targets) {
+      const projectId = item.projectId || 'admin'
+      const chosen = presetByProject[projectId]
+      if (chosen) map[item.id] = chosen
+    }
+    return map
+  }, [deploy.state.targets, presetByProject])
+  const serverView = useMemo(
+    () => buildServerView(deploy.state.targets, projects, presetByTarget),
+    [deploy.state.targets, projects, presetByTarget],
+  )
+  const activeServer = useMemo(
+    () => serverView.servers.find((server) => server.id === activeServerId) || serverView.servers[0],
+    [serverView.servers, activeServerId],
+  )
+  const productionReady = useMemo(
+    () => productionTargetChecks(deploy.state.targets).every((check) => check.ok),
+    [deploy.state.targets],
+  )
+  const activeRow = activeServer?.rows.find((row) => row.target.id === deploy.targetId)
+    || activeServer?.rows.find((row) => row.project?.id === project?.id)
+  const activeServerRowsKey = activeServer ? activeServer.rows.map((row) => row.target.id).join('|') : ''
+  const deployBatchView: OperationBatchView | null = deploy.batch
+    ? {
+        total: deploy.batch.total,
+        index: deploy.batch.index,
+        currentKey: deploy.batch.currentTargetId,
+        currentLabel: deploy.batch.currentLabel,
+        completedKeys: deploy.batch.completedTargetIds,
+      }
+    : null
 
   const flowList = useMemo(() => orderedPresets(project), [project])
   const currentFlowKey = project && preset ? flowKey(project.id, preset.id) : ''
   const prefs = resolveFlowPrefs(flowPrefs, currentFlowKey)
-  const modules = activeModules(prefs)
+  const modules = WORKBENCH_MODULES
   const effectiveSelected: ModuleId = modules.includes(selectedModule) ? selectedModule : modules[0] || 'build'
   const renameOptions = useMemo(() => {
     if (!preset || project?.layout !== 'env-folders') return []
@@ -155,6 +184,7 @@ export function App() {
   const branchLocked = running || deploy.running || branchBusy || dirtyCount > 0 || chainRunning || Boolean(pausedAt)
   const busy = running || deploy.running || deploy.saving || deploy.probing
   const flowLocked = busy || branchBusy || chainRunning || Boolean(pausedAt)
+  const serverLocked = flowLocked
   const progressPercent = Math.max(0, Math.min(100, progress.percent || 0))
   const stageText = progress.stage ? stageLabel(progress.stage) : '待开始'
   const projectBuildHistory = history.filter((item) => item.projectId === project?.id)
@@ -173,22 +203,14 @@ export function App() {
         : '待开始'
   const shownError = error || deploy.error
   const shownNotice = notice || deploy.notice
-  const activeBreakpoints = Number(prefs.beforeBuild) + Number(prefs.beforeDeploy)
   const modeLocked = busy || productionBusy || branchBusy || chainRunning || Boolean(pausedAt)
+  const activeInspectorOpen = productionActive ? productionInspectorOpen : inspectorOpen
 
   const command = preset
     ? preclean && preset.cleanScript
       ? `npm run ${preset.cleanScript} && npm run ${preset.script}`
       : `npm run ${preset.script}`
     : '等待选择预设'
-  const optionTags: string[] = []
-  if (preclean) optionTags.push('前置清理')
-  if (project?.layout === 'env-folders') {
-    if (preset?.outputEnv && preset.zipEnv && preset.outputEnv !== preset.zipEnv) optionTags.push(`改名 ${renameTo || preset.zipEnv}`)
-    if (prune) optionTags.push('仅留本次')
-  } else if (project?.layout === 'flat') {
-    optionTags.push('扁平 dist')
-  }
 
   const sdkRequired = Boolean(project?.sdkRequired)
   const mainOk = Boolean(project?.zip || result)
@@ -209,25 +231,12 @@ export function App() {
       : '无需',
     warning: sdkRequired && !sdkOk ? 'SDK 包与主包不同步，发布会被宿主拦截' : null,
   }
-  const buildModel: CanvasBuild = {
-    running,
-    result,
-    percent: progressPercent,
-    stageText,
-    message: progress.message,
-  }
-  const deployModel: CanvasDeploy = {
-    running: deploy.running,
-    percent: deploy.percent,
-    stageText: deploy.progress.stage ? deployStageLabel(deploy.progress.stage) : '发布中',
-    message: deploy.progress.message,
-    latest: deploy.latestDeploy,
-  }
-  const canRunBuild = Boolean(booted && project?.exists && preset && !deploy.running && !chainRunning && !pausedAt)
-  const canRunDeploy = Boolean(project?.exists && deploy.target && !running && !deploy.running && !deploy.busy && !chainRunning && !pausedAt)
 
   useEffect(() => {
     let disposed = false
+    // The shell is complete on this first commit; settings and project data
+    // only fill local placeholders, so release the host boot immediately.
+    void client.markPainted()
     const apply = (next: PaneTheme) => {
       if (disposed) return
       applyThemeTokens(next)
@@ -259,7 +268,7 @@ export function App() {
       } catch (cause) {
         if (!disposed) setError(errorText(cause))
       } finally {
-        void client.markPainted()
+        void client.markHydrated()
       }
     }
     void boot()
@@ -312,32 +321,6 @@ export function App() {
   }, [booted, project?.id, presetByProject, preclean, prune, renameTo, openWhenDone, flowPrefs])
 
   useEffect(() => {
-    const element = consoleRef.current
-    if (!element) return
-    const viewKey = `${dockTab}:${dockOpen}`
-    if (consoleViewKeyRef.current !== viewKey) {
-      consoleViewKeyRef.current = viewKey
-      consoleStickRef.current = true
-    }
-    if (consoleStickRef.current) element.scrollTop = element.scrollHeight
-  }, [logs.length, deploy.logs.length, dockTab, dockOpen])
-
-  useEffect(() => {
-    const element = flowTabsRef.current
-    if (!element) return
-    const el = element
-    function onWheel(event: WheelEvent): void {
-      if (el.scrollWidth <= el.clientWidth + 1) return
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-      event.preventDefault()
-      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
-      el.scrollLeft += delta
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [])
-
-  useEffect(() => {
     const compact = window.matchMedia('(max-width: 760px)')
     setDockOpen(!compact.matches)
   }, [])
@@ -355,19 +338,45 @@ export function App() {
   }, [deploy.running])
 
   useEffect(() => {
-    if (!modulesOpen) return
-    function onPointerDown(event: PointerEvent): void {
-      if (!modulesPopRef.current?.contains(event.target as Node)) setModulesOpen(false)
+    if (!serverView.servers.length) return
+    if (serverView.servers.some((server) => server.id === activeServerId)) return
+    setActiveServerId(serverView.servers[0].id)
+  }, [serverView.servers, activeServerId])
+
+  useEffect(() => {
+    if (productionActive || !activeServer) return
+    const currentRow = activeServer.rows.find((row) => row.target.id === deploy.targetId)
+    if (currentRow) {
+      if (currentRow.project && currentRow.project.id !== activeId) {
+        setActiveId(currentRow.project.id)
+        resetProjectOutput()
+      }
+      if (currentRow.project && currentRow.preset) {
+        const projectId = currentRow.project.id
+        const presetId = currentRow.preset.id
+        setPresetByProject((current) => current[projectId] === presetId ? current : { ...current, [projectId]: presetId })
+      }
+      return
     }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
-  }, [modulesOpen])
+    const row = chooseServerRow(activeServer, activeId)
+    if (!row) return
+    if (row.project && row.project.id !== activeId) {
+      setActiveId(row.project.id)
+      resetProjectOutput()
+    }
+    if (row.project && row.preset) {
+      const projectId = row.project.id
+      const presetId = row.preset.id
+      setPresetByProject((current) => current[projectId] === presetId ? current : { ...current, [projectId]: presetId })
+    }
+    deploy.setTargetId(row.target.id)
+  }, [productionActive, activeServer?.id, activeServerRowsKey, deploy.targetId, activeId])
 
   useEffect(() => {
     function onKeydown(event: KeyboardEvent): void {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault()
-        if (mode === 'workbench' && !running && !deployRef.current.running && !chainRunning && !chainAbortRef.current && !pausedAt) void startBuild()
+        if (!productionActive && !running && !deployRef.current.running && !chainRunning && !chainAbortRef.current && !pausedAt) void startBuild()
       }
     }
     window.addEventListener('keydown', onKeydown)
@@ -407,24 +416,70 @@ export function App() {
     flashNotice('状态已刷新')
   }
 
-  function switchMode(next: WorkbenchMode): void {
-    if (next === mode || modeLocked) return
-    setMode(next)
-    setRecordsOpen(false)
-    setModulesOpen(false)
-    if (next === 'workbench') void refresh()
+  function chooseServerRow(server: ServerGroup, projectId?: string): ServerRow | undefined {
+    return server.rows.find((row) => projectId && row.project?.id === projectId)
+      || server.rows.find((row) => row.project && row.compatible)
+      || server.rows.find((row) => row.project)
+      || server.rows[0]
   }
 
-  function selectProject(id: string): void {
-    if (busy || chainRunning || pausedAt) return
-    setActiveId(id)
-    setSelectedModule('build')
+  function resetProjectOutput(): void {
     setBranches(null)
     setBranchError('')
     setError('')
     setResult(null)
     setLogs([])
+    logFollow.reset()
     setProgress({ stage: '', percent: 0, message: '' })
+  }
+
+  function applyRow(row: ServerRow, resetOutput: boolean): void {
+    if (row.project) {
+      const projectId = row.project.id
+      if (projectId !== activeId) setActiveId(projectId)
+      if (row.preset) {
+        const presetId = row.preset.id
+        setPresetByProject((current) => current[projectId] === presetId ? current : { ...current, [projectId]: presetId })
+      }
+    }
+    deploy.setTargetId(row.target.id)
+    if (resetOutput) resetProjectOutput()
+  }
+
+  function selectRow(row: ServerRow): void {
+    if (serverLocked) return
+    setError('')
+    setNotice('')
+    applyRow(row, Boolean(row.project && row.project.id !== activeId))
+  }
+
+  function selectTargetFromInspector(id: string): void {
+    const row = activeServer?.rows.find((item) => item.target.id === id)
+    if (row) selectRow(row)
+    else deploy.setTargetId(id)
+  }
+
+  function selectServer(server: ServerGroup): void {
+    if (modeLocked) return
+    if (!productionActive && server.id === activeServer?.id) return
+    const fromProduction = productionActive
+    setProductionActive(false)
+    setActiveServerId(server.id)
+    setRecordsOpen(false)
+    setError('')
+    setNotice('')
+    const row = chooseServerRow(server, activeIdRef.current)
+    if (row) applyRow(row, Boolean(row.project && row.project.id !== activeIdRef.current))
+    if (fromProduction) void refresh()
+  }
+
+  function selectProduction(): void {
+    if (modeLocked || productionActive) return
+    setProductionMounted(true)
+    setProductionActive(true)
+    setRecordsOpen(false)
+    setError('')
+    setNotice('')
   }
 
   function selectFlow(id: string): void {
@@ -432,6 +487,7 @@ export function App() {
     setPresetByProject((current) => ({ ...current, [project.id]: id }))
     setResult(null)
     setLogs([])
+    logFollow.reset()
     setProgress({ stage: '', percent: 0, message: '' })
     setError('')
     setNotice('')
@@ -450,11 +506,6 @@ export function App() {
 
   function toggleBreakpoint(id: BreakpointId): void {
     updatePrefs({ [id]: !prefs[id] })
-  }
-
-  function toggleAllBreakpoints(): void {
-    const next = activeBreakpoints === 0
-    updatePrefs({ beforeBuild: next, beforeDeploy: next })
   }
 
   async function switchCurrentBranch(): Promise<void> {
@@ -494,12 +545,13 @@ export function App() {
     setProgress(next)
   }
 
-  function pushHistory(next: BuildResult): void {
+  function pushHistory(next: BuildResult, sourceProject?: PackProject): void {
+    const named = projects.find((item) => item.id === next.projectId) || sourceProject
     const item: HistoryItem = {
       id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
       at: Date.now(),
       projectId: next.projectId,
-      projectName: project?.name || next.projectId,
+      projectName: named?.name || next.projectId,
       presetLabel: next.label,
       branch: next.branch,
       commit: next.commit,
@@ -517,38 +569,57 @@ export function App() {
     })
   }
 
-  async function startBuild(): Promise<boolean> {
-    if (!project || !preset || running || deploy.running || !project.exists) return false
-    setSelectedModule('build')
+  async function executeBuild(projectArg: PackProject, presetArg: PackPreset, batch: boolean): Promise<boolean> {
+    if (!projectArg.exists) {
+      setError(`${projectArg.name} 项目目录不可用`)
+      return false
+    }
     const controller = new AbortController()
     abortRef.current = controller
-    setRunning(true)
+    setSelectedModule('build')
     setError('')
     setNotice('')
-    setResult(null)
-    setLogs([])
-    setProgress({ stage: 'prepare', percent: 0, message: '准备打包' })
+    if (!batch) {
+      setResult(null)
+      setLogs([])
+      logFollow.reset()
+      setProgress({ stage: 'prepare', percent: 0, message: '准备打包' })
+    } else {
+      setProgress({ stage: 'prepare', percent: 0, message: `${projectArg.name} · ${presetArg.label}` })
+    }
+    let streamed = 0
+    const onProgress = (next: BuildProgress): void => {
+      if (next.stage === 'stdout' || next.stage === 'stderr') streamed += 1
+      handleProgress(next)
+    }
+    const sameSelection = projectArg.id === project?.id && presetArg.id === preset?.id
+    const rename = sameSelection ? renameTo || presetArg.zipEnv : presetArg.zipEnv
     try {
       const next = await client.runBuild(
         {
-          projectId: project.id,
-          presetId: preset.id,
+          projectId: projectArg.id,
+          presetId: presetArg.id,
           preclean,
-          prune: project.layout === 'env-folders' ? prune : false,
-          renameTo: project.layout === 'env-folders' ? renameTo || preset.zipEnv : undefined,
+          prune: projectArg.layout === 'env-folders' ? prune : false,
+          renameTo: projectArg.layout === 'env-folders' ? rename : undefined,
         },
-        handleProgress,
+        onProgress,
         controller.signal,
       )
       setResult(next)
-      if (next.log?.length) setLogs(next.log)
-      pushHistory(next)
-      if (openWhenDone) void client.openOutput(project.id)
+      if (!batch && next.log?.length) setLogs(next.log)
+      else if (batch && streamed === 0 && next.log?.length) {
+        setLogs((current) => [...current, ...next.log].slice(-1200))
+      }
+      pushHistory(next, projectArg)
+      if (!batch && openWhenDone) void client.openOutput(projectArg.id)
       try {
         await refreshProjects()
-        const latest = await client.readBranches(project.id)
-        setBranches(latest)
-        setBranchChoice(latest.current)
+        if (activeIdRef.current === projectArg.id) {
+          const latest = await client.readBranches(projectArg.id)
+          setBranches(latest)
+          setBranchChoice(latest.current)
+        }
       } catch (cause) {
         flashNotice(`打包完成，但状态刷新失败：${errorText(cause)}`, 3000)
       }
@@ -558,16 +629,97 @@ export function App() {
       if (message.includes('已取消') || controller.signal.aborted) {
         setProgress({ stage: 'cancelled', percent: 0, message: '已取消' })
       } else {
-        setError(message)
+        setError(`${projectArg.name} 打包失败：${message}`)
       }
       return false
+    }
+  }
+
+  async function startBuild(projectArg?: PackProject, presetArg?: PackPreset): Promise<boolean> {
+    const targetProject = projectArg || project
+    const targetPreset = presetArg || preset
+    if (!targetProject || !targetPreset || running || deploy.running || !targetProject.exists) return false
+    batchCancelRef.current = false
+    setRunning(true)
+    setBuildBatch(null)
+    try {
+      return await executeBuild(targetProject, targetPreset, false)
     } finally {
       setRunning(false)
       abortRef.current = null
     }
   }
 
+  async function batchBuild(rows: BuildableServerRow[]): Promise<void> {
+    if (running || deploy.running || chainRunning || pausedAt) return
+    const seen = new Set<string>()
+    const tasks: { project: PackProject; preset: PackPreset }[] = []
+    for (const row of rows) {
+      if (!row.project || !row.preset || seen.has(row.project.id)) continue
+      seen.add(row.project.id)
+      tasks.push({ project: row.project, preset: row.preset })
+    }
+    if (!tasks.length) return
+    batchCancelRef.current = false
+    setRunning(true)
+    setBuildBatch(null)
+    setSelectedModule('build')
+    setError('')
+    setNotice('')
+    setResult(null)
+    setLogs([])
+    logFollow.reset()
+    setProgress({ stage: 'prepare', percent: 0, message: `准备串行打包 ${tasks.length} 个项目` })
+    const completed: string[] = []
+    let failed = false
+    try {
+      for (let index = 0; index < tasks.length; index += 1) {
+        const task = tasks[index]
+        if (batchCancelRef.current) {
+          failed = true
+          break
+        }
+        setBuildBatch({
+          total: tasks.length,
+          index: index + 1,
+          currentKey: task.project.id,
+          currentLabel: `${task.project.name} · ${task.preset.label}`,
+          completedKeys: [...completed],
+        })
+        setLogs((current) => [
+          ...current,
+          { stream: 'stdout', line: `\n=== [${index + 1}/${tasks.length}] ${task.project.name} · ${task.preset.label} ===` },
+        ].slice(-1200))
+        const ok = await executeBuild(task.project, task.preset, true)
+        if (!ok) {
+          setBuildBatch((current) => current ? { ...current, failedKey: task.project.id } : current)
+          failed = true
+          break
+        }
+        completed.push(task.project.id)
+        setLogs((current) => [
+          ...current,
+          { stream: 'stdout', line: `[完成] ${task.project.name} · ${task.preset.label}` },
+        ].slice(-1200))
+      }
+      if (!failed) {
+        flashNotice(`已串行打包 ${completed.length} 个项目`, 2800)
+        if (openWhenDone) {
+          const lastProjectId = tasks[tasks.length - 1].project.id
+          void client.openOutput(lastProjectId).catch(() => undefined)
+        }
+      } else if (completed.length > 0) {
+        flashNotice(`已完成 ${completed.length}/${tasks.length} 项，后续已停止`, 3200)
+      }
+    } finally {
+      setRunning(false)
+      setBuildBatch(null)
+      abortRef.current = null
+    }
+  }
+
   function cancelBuild(): void {
+    batchCancelRef.current = true
     abortRef.current?.abort()
     setProgress((current) => ({ ...current, stage: 'cancelled', message: '正在取消…' }))
   }
@@ -607,12 +759,17 @@ export function App() {
   }
 
   async function runFlow(): Promise<void> {
-    if (!project || !preset || busy || chainRunning) return
-    if (!project.exists) {
+    const row = activeServer?.rows.find((item) => item.target.id === deploy.targetId)
+      || activeServer?.rows.find((item) => item.project?.id === project?.id)
+    const flowProject = row?.project || project
+    const flowPreset = row?.preset || preset
+    const flowTarget = row?.target || deploy.target
+    if (!flowProject || !flowPreset || !flowTarget || busy || chainRunning) return
+    if (!flowProject.exists) {
       setError('项目目录不可用，无法运行流程')
       return
     }
-    const snapshot = resolveFlowPrefs(flowPrefs, currentFlowKey)
+    const snapshot = resolveFlowPrefs(flowPrefs, flowKey(flowProject.id, flowPreset.id))
     setChainRunning(true)
     chainAbortRef.current = false
     setError('')
@@ -626,7 +783,7 @@ export function App() {
           return
         }
       }
-      const built = await startBuild()
+      const built = await startBuild(flowProject, flowPreset)
       if (chainAbortRef.current) {
         if (!built) setNotice('流程已停止')
         return
@@ -640,14 +797,10 @@ export function App() {
           return
         }
       }
-      const controller = deployRef.current
-      if (!controller.target) {
-        setError('流程停在发布前：还没有可用的部署目标')
-        return
-      }
-      const deployed = await controller.deploy()
+      logFollow.reset()
+      const deployed = await deployRef.current.deployTo(flowProject, flowTarget)
       if (deployed) {
-        flashNotice(`全链路完成 · 已发布到 ${controller.target.name}`, 2800)
+        flashNotice(`全链路完成 · 已发布到 ${flowTarget.name}`, 2800)
       }
     } finally {
       setChainRunning(false)
@@ -673,60 +826,34 @@ export function App() {
     else deploy.clearLogs()
   }
 
-  function onConsoleScroll(event: Event): void {
-    const element = event.currentTarget as HTMLDivElement
-    consoleStickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24
-  }
+  const headProject = activeRow?.project || project
+  const headDirty = headProject?.dirtyFiles || (headProject?.id === project?.id ? dirtyCount : 0)
 
   return (
-    <main class="pr-shell">
-      <header class={`pr-head${mode === 'production' ? ' is-production' : ''}`}>
-        <div class="pr-brand">
-          <span class="pr-mark"><IconPackage /></span>
-          <b>打包台</b>
-        </div>
+    <main class={`wf-workbench wf-pane is-canvas pr-shell${activeInspectorOpen ? ' has-inspector' : ''}`}>
+      <header class={`wf-commandbar pr-head${productionActive ? ' is-production' : ''}`}>
+        <h1 class="wf-commandbar-title">{productionActive ? '正式发布' : '打包台'}</h1>
 
-        <div class="pr-head-project">
-          <div class="pr-mode-switch" role="group" aria-label="工作模式">
-            <button
-              type="button"
-              class={mode === 'workbench' ? 'is-active' : ''}
-              aria-pressed={mode === 'workbench'}
-              aria-label="工作台"
-              title="日常打包与测试发布"
-              disabled={modeLocked}
-              onClick={() => switchMode('workbench')}
-            >
-              <IconBlocks />
-              <span>工作台</span>
-            </button>
-            <button
-              type="button"
-              class={mode === 'production' ? 'is-active' : ''}
-              aria-pressed={mode === 'production'}
-              aria-label="正式发布"
-              title="193 正式环境发布"
-              disabled={modeLocked}
-              onClick={() => switchMode('production')}
-            >
-              <IconShield />
-              <span>正式发布</span>
-            </button>
-          </div>
-          {mode === 'workbench' ? (
-            <>
-              <SelectMenu
-                className="pr-project-switch"
-                ariaLabel="切换项目"
-                value={project?.id || ''}
-                options={projects.map((item) => ({ value: item.id, label: item.name }))}
-                placeholder="读取项目…"
-                disabled={busy || chainRunning || Boolean(pausedAt)}
-                onChange={selectProject}
-                leading={<span class={`pr-dot ${project ? `is-${projectState(project)}` : 'is-empty'}`} />}
-              />
-              <span class="pr-head-meta" title={project?.path}>{project?.subtitle || '固定项目'}</span>
-            </>
+        <ServerTabs
+          servers={serverView.servers}
+          activeServerId={activeServer?.id || activeServerId}
+          productionActive={productionActive}
+          productionReady={productionReady}
+          disabled={modeLocked}
+          onSelectServer={selectServer}
+          onSelectProduction={selectProduction}
+        />
+
+        <div class="wf-commandbar-context pr-head-project">
+          {!productionActive ? (
+            activeServer ? (
+              <span class="pr-server-head" title={`${activeServer.name || activeServer.label} · ${activeServer.address}`}>
+                <b>{activeServer.name || activeServer.label}</b>
+                <code>{activeServer.address}</code>
+              </span>
+            ) : (
+              <span class="pr-head-meta">读取服务器…</span>
+            )
           ) : (
             <span class="pr-prod-head-env">
               <span class="pr-prod-head-env-item"><IconBranch /><code>develop</code></span>
@@ -736,28 +863,48 @@ export function App() {
           )}
         </div>
 
-        <div class="pr-head-right">
-          {mode === 'workbench' && project && (
-            <span class="pr-head-branch" title={`${project.branch || '无分支'}${dirtyCount > 0 ? ` · ${dirtyCount} 个未提交改动` : ''}`}>
+        <div class="wf-commandbar-actions pr-head-right">
+          {!productionActive && headProject && (
+            <span
+              class="pr-head-branch"
+              title={`${headProject.name} · ${headProject.branch || '无分支'}${headDirty > 0 ? ` · ${headDirty} 个未提交改动` : ''}`}
+            >
               <IconBranch />
-              <code>{project.branch || '—'}</code>
-              {dirtyCount > 0 && <i class="pr-dirty-dot" aria-hidden="true" />}
+              <code>{headProject.branch || '—'}</code>
+              {headDirty > 0 && <i class="pr-dirty-dot" aria-hidden="true" />}
             </span>
           )}
-          {mode === 'workbench' && (
+          {!productionActive && (
             <>
               <button
-                class="pr-btn pr-btn-ghost"
+                class={`wf-icon-btn pr-icon-btn pr-head-inspector${inspectorOpen ? ' is-on' : ''}`}
+                type="button"
+                aria-label={inspectorOpen ? '收起检查器' : '展开检查器'}
+                aria-pressed={inspectorOpen}
+                title={inspectorOpen ? '收起检查器' : '展开检查器'}
+                onClick={() => setInspectorOpen((value) => !value)}
+              >
+                <IconSliders />
+              </button>
+              <button
+                class="wf-btn wf-btn-ghost pr-btn pr-btn-ghost"
                 type="button"
                 aria-label="运行记录"
-                title="运行记录"
+                title={headProject ? `${headProject.name} 的运行记录` : '运行记录'}
                 onClick={() => setRecordsOpen(true)}
               >
                 <IconHistory />
                 <span>记录</span>
                 <em class="pr-head-count">{recordCount}</em>
               </button>
-              <button class="pr-icon-btn" type="button" aria-label="刷新状态" title="刷新状态" onClick={() => void refresh()} disabled={busy}>
+              <button
+                class="wf-icon-btn pr-icon-btn"
+                type="button"
+                aria-label="刷新状态"
+                title="刷新状态"
+                onClick={() => void refresh()}
+                disabled={busy}
+              >
                 <IconRefresh />
               </button>
             </>
@@ -772,313 +919,250 @@ export function App() {
         </div>
       </header>
 
-      {mode === 'workbench' ? (
+      {!productionActive && (
         <>
-      <div class="pr-flowbar">
-        <div ref={flowTabsRef} class="pr-flow-tabs" role="tablist" aria-label="定制流">
-          <span class="pr-flow-label">定制流</span>
-          {flowList.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={item.id === preset?.id}
-              class={`pr-flow-tab${item.id === preset?.id ? ' is-active' : ''}`}
-              disabled={flowLocked}
-              onClick={() => selectFlow(item.id)}
-              title={item.note}
-            >
-              {flowLabel(item)}
-            </button>
-          ))}
-          {flowList.length === 0 && <span class="pr-flow-empty">读取预设…</span>}
-        </div>
-
-        <div class="pr-flow-tools" ref={modulesPopRef}>
-          <div class="pr-pop-anchor">
-            <button
-              class="pr-btn pr-btn-ghost"
-              type="button"
-              aria-label="画布模块"
-              title="画布模块"
-              aria-expanded={modulesOpen}
-              onClick={() => setModulesOpen((value) => !value)}
-              disabled={!project || flowLocked}
-            >
-              <IconBlocks />
-              <span>模块</span>
-              <IconChevronDown />
-            </button>
-            {modulesOpen && (
-              <div class="pr-popover" role="dialog" aria-label="画布模块">
-                <div class="pr-popover-head">
-                  <b>画布模块</b>
-                  <span>按需显示，配置会随定制流保存</span>
-                </div>
-                <label class="pr-pop-check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.showWorkspace}
-                    onChange={(event) => updatePrefs({ showWorkspace: (event.currentTarget as HTMLInputElement).checked })}
-                  />
-                  <span>工作区</span>
-                </label>
-                <label class="pr-pop-check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.showArtifact}
-                    onChange={(event) => updatePrefs({ showArtifact: (event.currentTarget as HTMLInputElement).checked })}
-                  />
-                  <span>产物校验</span>
-                </label>
-                <p class="pr-popover-foot">构建配置、打包执行、发布目标、发布执行始终保留。</p>
+          <section class="wf-canvas-stage pr-canvas-pane pr-server-stage" aria-label="服务器发布画布">
+            {shownError && (
+              <div class="pr-alert" role="alert">
+                <span class="pr-alert-icon"><IconX /></span>
+                <span class="pr-alert-text">{shownError}</span>
+                <button
+                  class="wf-btn wf-btn-ghost wf-btn-sm"
+                  type="button"
+                  onClick={() => {
+                    setError('')
+                    deploy.setError('')
+                  }}
+                >
+                  关闭
+                </button>
               </div>
             )}
-          </div>
-          <button
-            class={`pr-btn pr-btn-ghost pr-bp-toggle${activeBreakpoints > 0 ? ' is-on' : ''}`}
-            type="button"
-            aria-label={`断点 ${activeBreakpoints}/2`}
-            onClick={toggleAllBreakpoints}
-            title={activeBreakpoints > 0 ? '点击关闭全部断点' : '点击开启全部断点'}
-            disabled={!project}
-          >
-            <IconFlag />
-            <span>断点 {activeBreakpoints}/2</span>
-          </button>
-          {chainRunning ? (
-            <button class="pr-btn pr-btn-danger" type="button" onClick={stopFlow}>
-              <IconStop />
-              <span>停止流程</span>
-            </button>
-          ) : (
+            {shownNotice && <div class="pr-toast" role="status">{shownNotice}</div>}
+
+            <div class="pr-canvas-mount pr-server-mount">
+              {activeServer ? (
+                <ServerCanvas
+                  server={activeServer}
+                  history={deploy.state.history}
+                  activeProjectId={project?.id}
+                  activeTargetId={deploy.targetId}
+                  buildRunning={running}
+                  deployRunning={deploy.running}
+                  locked={serverLocked}
+                  buildBatch={buildBatch}
+                  deployBatch={deployBatchView}
+                  chainRunning={chainRunning}
+                  pausedAt={pausedAt}
+                  onSelectRow={selectRow}
+                  onBuildRow={(row) => void startBuild(row.project, row.preset)}
+                  onDeployRow={(row) => {
+                    logFollow.reset()
+                    void deploy.deployTo(row.project, row.target)
+                  }}
+                  onEditTarget={(row) => deploy.openEdit(row.target)}
+                  onBatchBuild={(rows) => void batchBuild(rows)}
+                  onBatchDeploy={(rows) => {
+                    logFollow.reset()
+                    void deploy.deployMany(rows.map(({ project: rowProject, target }) => ({
+                      project: rowProject,
+                      target,
+                    })))
+                  }}
+                  onCancelBuild={cancelBuild}
+                  onCancelDeploy={deploy.cancel}
+                  onRunFlow={() => void runFlow()}
+                  onStopFlow={stopFlow}
+                  onResume={() => resolvePause(true)}
+                  onStopPaused={() => resolvePause(false)}
+                />
+              ) : (
+                <div class="pr-server-empty pr-server-empty-stage">
+                  <b>还没有可用的打包服务器</b>
+                  <span>部署目标加载完成后，会按服务器地址自动分组显示；187 不在此处展示。</span>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {inspectorOpen && (
             <button
-              class="pr-btn pr-btn-primary"
+              class="pr-inspector-scrim"
               type="button"
-              onClick={() => void runFlow()}
-              disabled={!booted || !project?.exists || !preset || busy || flowLocked}
-            >
-              <IconPlay />
-              <span>运行流程</span>
-            </button>
+              aria-label="关闭检查器"
+              onClick={() => setInspectorOpen(false)}
+            />
           )}
-        </div>
-      </div>
 
-      {shownError && (
-        <div class="pr-alert" role="alert">
-          <span class="pr-alert-icon"><IconX /></span>
-          <span class="pr-alert-text">{shownError}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setError('')
-              deploy.setError('')
-            }}
-          >
-            关闭
-          </button>
-        </div>
-      )}
-      {shownNotice && <div class="pr-toast" role="status">{shownNotice}</div>}
-
-      <div class="pr-body">
-        <section class="pr-canvas-pane" aria-label="画布工作流">
-          <FlowCanvas
-            project={project}
-            preset={preset}
-            modules={modules}
-            prefs={prefs}
-            selected={inspectorOpen ? effectiveSelected : null}
-            onSelect={(id) => {
-              setSelectedModule(id)
-              setInspectorOpen(true)
-            }}
-            onToggleBreakpoint={toggleBreakpoint}
-            branch={{
-              current: project?.branch || '',
-              commit: project?.commit || '',
-              dirtyCount,
-              loading: branchBusy,
-            }}
-            command={command}
-            optionTags={optionTags}
-            build={buildModel}
-            artifact={artifact}
-            target={deploy.target}
-            targetCompatible={deploy.targetCompatible}
-            deploy={deployModel}
-            pausedAt={pausedAt}
-            chainRunning={chainRunning}
-            canBuild={canRunBuild}
-            canDeploy={canRunDeploy}
-            onStartBuild={() => void startBuild()}
-            onCancelBuild={cancelBuild}
-            onDeploy={() => void deploy.deploy()}
-            onCancelDeploy={deploy.cancel}
-            onResume={() => resolvePause(true)}
-            onStopPaused={() => resolvePause(false)}
-          />
-        </section>
-
-        {inspectorOpen && (
-          <button
-            class="pr-inspector-scrim"
-            type="button"
-            aria-label="关闭检查器"
-            onClick={() => setInspectorOpen(false)}
-          />
-        )}
-
-        {inspectorOpen && (
-          <Inspector
-            project={project}
-            preset={preset}
-            module={effectiveSelected}
-            prefs={prefs}
-            onToggleBreakpoint={toggleBreakpoint}
-            onClose={() => setInspectorOpen(false)}
-            branches={branches}
-            branchChoice={branchChoice}
-            branchBusy={branchBusy}
-            branchError={branchError}
-            dirtyCount={dirtyCount}
-            branchLocked={branchLocked}
-            onBranchChoice={setBranchChoice}
-            onSwitchBranch={() => void switchCurrentBranch()}
-            presets={flowList}
-            renameTo={renameTo}
-            renameOptions={renameOptions}
-            preclean={preclean}
-            prune={prune}
-            openWhenDone={openWhenDone}
-            locked={running || deploy.running || chainRunning || Boolean(pausedAt)}
-            onSelectPreset={selectFlow}
-            onChangePreclean={setPreclean}
-            onChangePrune={setPrune}
-            onChangeRename={setRenameTo}
-            onChangeOpenWhenDone={setOpenWhenDone}
-            command={command}
-            buildRunning={running}
-            buildResult={result}
-            buildPercent={progressPercent}
-            buildStageText={stageText}
-            buildMessage={progress.message}
-            onBuild={() => void startBuild()}
-            onCancelBuild={cancelBuild}
-            onReveal={() => void revealOutput()}
-            onCopy={(path) => void copyPath(path)}
-            artifact={artifact}
-            deploy={deploy}
-            chainRunning={chainRunning}
-            pausedAt={pausedAt}
-            onDeploy={() => void deploy.deploy()}
-            onOpenTargetDrawer={() => {
-              if (deploy.target) deploy.openEdit(deploy.target)
-              else deploy.openNew()
-            }}
-          />
-        )}
-      </div>
-
-      <section class={`pr-dock ${dockOpen ? 'is-open' : 'is-collapsed'}`}>
-        <header class="pr-dock-head">
-          <div class="pr-dock-tabs" role="tablist" aria-label="运行日志">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockTab === 'build'}
-              class={dockTab === 'build' ? 'is-active' : ''}
-              onClick={() => {
-                setDockTab('build')
-                setDockOpen(true)
+          {inspectorOpen && (
+            <Inspector
+              project={project}
+              preset={preset}
+              module={effectiveSelected}
+              prefs={prefs}
+              onToggleBreakpoint={toggleBreakpoint}
+              onClose={() => setInspectorOpen(false)}
+              branches={branches}
+              branchChoice={branchChoice}
+              branchBusy={branchBusy}
+              branchError={branchError}
+              dirtyCount={dirtyCount}
+              branchLocked={branchLocked}
+              onBranchChoice={setBranchChoice}
+              onSwitchBranch={() => void switchCurrentBranch()}
+              presets={flowList}
+              renameTo={renameTo}
+              renameOptions={renameOptions}
+              preclean={preclean}
+              prune={prune}
+              openWhenDone={openWhenDone}
+              locked={running || deploy.running || chainRunning || Boolean(pausedAt)}
+              onSelectPreset={selectFlow}
+              onChangePreclean={setPreclean}
+              onChangePrune={setPrune}
+              onChangeRename={setRenameTo}
+              onChangeOpenWhenDone={setOpenWhenDone}
+              command={command}
+              buildRunning={running}
+              buildResult={result}
+              buildPercent={progressPercent}
+              buildStageText={stageText}
+              buildMessage={progress.message}
+              onBuild={() => void startBuild()}
+              onCancelBuild={cancelBuild}
+              onReveal={() => void revealOutput()}
+              onCopy={(path) => void copyPath(path)}
+              artifact={artifact}
+              deploy={deploy}
+              targetOptions={activeServer?.rows.map((row) => row.target)}
+              modules={modules}
+              onSelectModule={(id) => {
+                setSelectedModule(id)
+                setInspectorOpen(true)
               }}
-            >
-              打包日志 <em>{logs.length}</em>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={dockTab === 'deploy'}
-              class={dockTab === 'deploy' ? 'is-active' : ''}
-              onClick={() => {
-                setDockTab('deploy')
-                setDockOpen(true)
+              onSelectTarget={selectTargetFromInspector}
+              chainRunning={chainRunning}
+              pausedAt={pausedAt}
+              onDeploy={() => {
+                logFollow.reset()
+                void deploy.deploy()
               }}
-            >
-              发布日志 <em>{deploy.logs.length}</em>
-            </button>
-          </div>
-          <div class="pr-dock-tools">
-            {(dockRunning || dockProgress > 0) && (
-              <span class="pr-dock-stage">{dockStage} · {Math.round(dockProgress)}%</span>
-            )}
-            <button class="pr-btn pr-btn-ghost pr-btn-sm" type="button" onClick={clearDock} disabled={dockRunning || activeLogs.length === 0}>
-              清空
-            </button>
-            <button
-              class="pr-icon-btn"
-              type="button"
-              aria-label={dockOpen ? '收起运行日志' : '展开运行日志'}
-              aria-expanded={dockOpen}
-              onClick={() => setDockOpen((value) => !value)}
-            >
-              <IconChevronDown />
-            </button>
-          </div>
-        </header>
-        {dockOpen && (
-          <div class="pr-console" ref={consoleRef} aria-live="polite" onScroll={onConsoleScroll}>
-            {activeLogs.length === 0 ? (
-              <div class="pr-console-empty">
-                {dockTab === 'build'
-                  ? '还没有构建输出，开始打包后会实时显示在这里。'
-                  : '还没有发布日志，执行发布后会显示在这里。'}
+              onOpenTargetDrawer={() => {
+                if (deploy.target) deploy.openEdit(deploy.target)
+                else deploy.openNew()
+              }}
+            />
+          )}
+
+          <section class={`wf-dock pr-dock ${dockOpen ? 'is-open' : 'is-collapsed'}`}>
+            <header class="pr-dock-head">
+              <div class="wf-tabs pr-dock-tabs" role="tablist" aria-label="运行日志">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dockTab === 'build'}
+                  class={`wf-tab${dockTab === 'build' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDockTab('build')
+                    setDockOpen(true)
+                  }}
+                >
+                  打包日志 <em>{logs.length}</em>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dockTab === 'deploy'}
+                  class={`wf-tab${dockTab === 'deploy' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setDockTab('deploy')
+                    setDockOpen(true)
+                  }}
+                >
+                  发布日志 <em>{deploy.logs.length}</em>
+                </button>
               </div>
-            ) : (
-              activeLogs.map((entry, index) => (
-                <div class={`pr-log${entry.stream === 'stderr' ? ' is-err' : ''}`} key={`${index}-${entry.line.slice(0, 16)}`}>
-                  <span class="pr-log-index">{String(index + 1).padStart(3, '0')}</span>
-                  <span>{entry.line}</span>
-                </div>
-              ))
+              <div class="pr-dock-tools">
+                {(dockRunning || dockProgress > 0) && (
+                  <span class="pr-dock-stage">{dockStage} · {Math.round(dockProgress)}%</span>
+                )}
+                <button
+                  class="wf-btn wf-btn-ghost wf-btn-sm pr-btn pr-btn-ghost pr-btn-sm"
+                  type="button"
+                  onClick={clearDock}
+                  disabled={dockRunning || activeLogs.length === 0}
+                >
+                  清空
+                </button>
+                <button
+                  class="wf-icon-btn pr-icon-btn"
+                  type="button"
+                  aria-label={dockOpen ? '收起运行日志' : '展开运行日志'}
+                  aria-expanded={dockOpen}
+                  onClick={() => setDockOpen((value) => !value)}
+                >
+                  <IconChevronDown />
+                </button>
+              </div>
+            </header>
+            {dockOpen && (
+              <div class="pr-console" ref={logFollow.ref} aria-live="polite" onScroll={logFollow.onScroll}>
+                {activeLogs.length === 0 ? (
+                  <div class="pr-console-empty">
+                    {dockTab === 'build'
+                      ? '还没有构建输出，开始打包后会实时显示在这里。'
+                      : '还没有发布日志，执行发布后会显示在这里。'}
+                  </div>
+                ) : (
+                  activeLogs.map((entry, index) => (
+                    <div class={`pr-log${entry.stream === 'stderr' ? ' is-err' : ''}`} key={`${index}-${entry.line.slice(0, 16)}`}>
+                      <span class="pr-log-index">{String(index + 1).padStart(3, '0')}</span>
+                      <span>{entry.line}</span>
+                    </div>
+                  ))
+                )}
+              </div>
             )}
-          </div>
-        )}
-      </section>
+          </section>
 
-      <RecordsDrawer
-        open={recordsOpen}
-        projectName={project?.name || ''}
-        buildHistory={projectBuildHistory}
-        deployHistory={projectDeployHistory}
-        loading={deploy.loading}
-        onClose={() => setRecordsOpen(false)}
-        onCopy={(path) => void copyPath(path)}
-      />
+          <RecordsDrawer
+            open={recordsOpen}
+            projectName={headProject?.name || ''}
+            buildHistory={projectBuildHistory}
+            deployHistory={projectDeployHistory}
+            loading={deploy.loading}
+            onClose={() => setRecordsOpen(false)}
+            onCopy={(path) => void copyPath(path)}
+          />
 
-      <DeployTargetDrawer
-        open={deploy.editing}
-        form={deploy.form}
-        busy={deploy.busy}
-        probing={deploy.probing}
-        saving={deploy.saving}
-        firstFieldRef={deploy.firstFieldRef}
-        onUpdate={deploy.update}
-        onClose={deploy.closeEditor}
-        onProbe={() => void deploy.probe()}
-        onSave={() => void deploy.saveTarget()}
-        onDelete={deploy.deleteTarget}
-      />
+          <DeployTargetDrawer
+            open={deploy.editing}
+            form={deploy.form}
+            busy={deploy.busy}
+            probing={deploy.probing}
+            saving={deploy.saving}
+            firstFieldRef={deploy.firstFieldRef}
+            onUpdate={deploy.update}
+            onClose={deploy.closeEditor}
+            onProbe={() => void deploy.probe()}
+            onSave={() => void deploy.saveTarget()}
+            onDelete={deploy.deleteTarget}
+          />
 
-      <ConfirmDialog
-        request={deploy.confirmRequest}
-        onCancel={() => deploy.setConfirmRequest(null)}
-        onConfirm={deploy.runConfirm}
-      />
+          <ConfirmDialog
+            request={deploy.confirmRequest}
+            onCancel={() => deploy.setConfirmRequest(null)}
+            onConfirm={deploy.runConfirm}
+          />
         </>
-      ) : (
-        <ProductionPanel onBusyChange={setProductionBusy} />
+      )}
+
+      {productionMounted && (
+        <ProductionPanel
+          active={productionActive}
+          onBusyChange={setProductionBusy}
+          onInspectorChange={setProductionInspectorOpen}
+        />
       )}
     </main>
   )

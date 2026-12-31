@@ -2,11 +2,6 @@
 
 .pr-shell {
   position: relative;
-  display: flex;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  flex-direction: column;
   overflow: hidden;
   background: var(--pr-bg);
 }
@@ -14,44 +9,8 @@
 /* ---------- top bar ---------- */
 
 .pr-head {
-  display: grid;
-  height: 46px;
-  flex: none;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
   gap: 12px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--pr-line);
-  background: var(--pr-side);
-}
-
-.pr-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.pr-brand > b {
-  font-size: var(--pr-fs-md);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-.pr-mark {
-  display: grid;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  place-items: center;
-  border-radius: 6px;
-  background: var(--pr-ink);
-  color: var(--pr-surface);
-}
-
-.pr-mark .pr-icon {
-  width: 15px;
-  height: 15px;
 }
 
 .pr-head-project {
@@ -181,32 +140,31 @@
 /* ---------- flow bar ---------- */
 
 .pr-flowbar {
-  display: flex;
-  height: 48px;
+  height: var(--wf-content-toolbar-h);
+  min-height: var(--wf-content-toolbar-h);
   flex: none;
-  align-items: center;
+  flex-wrap: nowrap;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--pr-line);
-  background: var(--pr-bg);
+  padding-inline: 12px;
+  overflow: hidden;
+  background: var(--wf-canvas, var(--pr-bg));
 }
 
 .pr-flow-tabs {
-  display: flex;
   min-width: 0;
+  align-self: stretch;
   align-items: center;
-  gap: 3px;
-  overflow-x: auto;
+  border-bottom: 0;
   overscroll-behavior-x: contain;
-  scrollbar-width: none;
 }
 
-.pr-flow-tabs::-webkit-scrollbar {
-  display: none;
+.pr-flow-tab {
+  height: var(--wf-tab-h);
 }
 
 .pr-flow-label {
+  align-self: center;
   flex: none;
   margin-right: 5px;
   color: var(--pr-ink-3);
@@ -214,38 +172,9 @@
   white-space: nowrap;
 }
 
-.pr-flow-tab {
-  display: inline-flex;
-  height: 28px;
-  flex: none;
-  align-items: center;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--pr-radius);
-  background: transparent;
-  color: var(--pr-ink-3);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  line-height: 1;
-  white-space: nowrap;
-  transition: background-color var(--pr-ease), color var(--pr-ease), border-color var(--pr-ease);
-}
-
-.pr-flow-tab:hover:not(:disabled) {
-  background: var(--pr-hover);
-  color: var(--pr-ink);
-}
-
-.pr-flow-tab.is-active {
-  border-color: var(--pr-line);
-  background: var(--pr-surface);
-  color: var(--pr-ink);
-  font-weight: 500;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
-}
-
 .pr-flow-tab:disabled {
   opacity: 0.55;
+  cursor: default;
 }
 
 .pr-flow-empty {
@@ -259,10 +188,6 @@
   flex: none;
   align-items: center;
   gap: 4px;
-}
-
-.pr-flow-tools .pr-btn {
-  height: 30px;
 }
 
 .pr-flow-tools .pr-btn-ghost .pr-icon:last-child {
@@ -319,16 +244,7 @@
   align-items: center;
   gap: 8px;
   padding: 5px 2px;
-  color: var(--pr-ink-2);
-  font-size: var(--pr-fs-sm);
   cursor: pointer;
-}
-
-.pr-pop-check input {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--pr-ink);
 }
 
 .pr-popover-foot {
@@ -385,17 +301,6 @@
 
 .pr-alert > button {
   flex: none;
-  padding: 2px 6px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--pr-ink-3);
-  font-size: var(--pr-fs-xs);
-}
-
-.pr-alert > button:hover {
-  background: var(--pr-hover);
-  color: var(--pr-ink);
 }
 
 .pr-toast {
@@ -418,16 +323,13 @@
   pointer-events: none;
 }
 
-/* ---------- work area ---------- */
-
-.pr-body {
-  position: relative;
+.pr-canvas-pane {
   display: flex;
-  min-height: 0;
   flex: 1 1 auto;
+  flex-direction: column;
 }
 
-.pr-canvas-pane {
+.pr-canvas-mount {
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -460,7 +362,7 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-  will-change: transform;
+  will-change: auto;
 }
 
 .pr-edges {
@@ -974,14 +876,7 @@
 /* ---------- inspector ---------- */
 
 .pr-inspector {
-  display: flex;
-  width: 284px;
-  min-height: 0;
-  flex: none;
-  flex-direction: column;
   overflow: hidden;
-  border-left: 1px solid var(--pr-line);
-  background: var(--pr-surface);
 }
 
 .pr-inspector-scrim {
@@ -1382,12 +1277,9 @@
 /* ---------- log dock ---------- */
 
 .pr-dock {
-  display: flex;
   flex: none;
   flex-direction: column;
   overflow: hidden;
-  border-top: 1px solid var(--pr-line);
-  background: var(--pr-surface);
 }
 
 .pr-dock.is-open {
@@ -1409,46 +1301,9 @@
 }
 
 .pr-dock-tabs {
-  display: flex;
   height: 100%;
   min-width: 0;
   align-items: center;
-  gap: 2px;
-}
-
-.pr-dock-tabs > button {
-  position: relative;
-  display: inline-flex;
-  height: 100%;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
-  color: var(--pr-ink-3);
-  font-family: var(--pr-font);
-  font-size: var(--pr-fs-sm);
-  white-space: nowrap;
-}
-
-.pr-dock-tabs > button:hover {
-  color: var(--pr-ink);
-}
-
-.pr-dock-tabs > button.is-active {
-  color: var(--pr-ink);
-  font-weight: 500;
-}
-
-.pr-dock-tabs > button.is-active::after {
-  position: absolute;
-  right: 8px;
-  bottom: 0;
-  left: 8px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--pr-ink);
-  content: "";
 }
 
 .pr-dock-tabs em {

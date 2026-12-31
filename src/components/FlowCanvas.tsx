@@ -1,5 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { JSX } from 'preact'
+import {
+  fitCanvasView,
+  normalizeWheelDelta,
+  panCanvasByWheel,
+  panCanvasTo,
+  zoomCanvasAt,
+  zoomCanvasByCenter,
+  zoomFactorForWheel,
+  type CanvasView,
+} from '../lib/canvas-view'
 import type {
   BreakpointId,
   BuildResult,
@@ -32,7 +42,6 @@ const NODE_W = 176
 const NODE_H = 236
 const GAP = 26
 const PAD = 20
-const MIN_ZOOM = 0.42
 
 type Tone = 'muted' | 'ok' | 'active' | 'warn' | 'danger' | 'paused'
 
@@ -152,7 +161,7 @@ export function FlowCanvas({
   const moduleKey = modules.join(',')
   const viewportRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
-  const [view, setView] = useState({ zoom: 1, x: 0, y: 0, auto: true })
+  const [view, setView] = useState<CanvasView>({ zoom: 1, x: 0, y: 0, auto: true })
   const [offsets, setOffsets] = useState<Record<string, { x: number; y: number }>>({})
   const [dragging, setDragging] = useState<ModuleId | null>(null)
   const panRef = useRef<{ pointerId: number; sx: number; sy: number; vx: number; vy: number } | null>(null)
@@ -193,72 +202,43 @@ export function FlowCanvas({
 
   useEffect(() => {
     if (!size.w || !size.h) return
-    setView((current) => {
-      if (!current.auto) return current
-      const zoom = clamp(Math.min(1, (size.w - 16) / worldW, (size.h - 16) / worldH), MIN_ZOOM, 1)
-      return {
-        zoom,
-        x: (size.w - worldW * zoom) / 2,
-        y: (size.h - worldH * zoom) / 2,
-        auto: true,
-      }
-    })
+    setView((current) => (current.auto ? fitCanvasView(size, worldW, worldH, PAD) : current))
   }, [size.w, size.h, worldW, worldH, view.auto])
 
   useEffect(() => {
     const element = viewportRef.current
     if (!element) return
-    function zoomAt(factor: number, cx: number, cy: number): void {
-      setView((current) => {
-        const zoom = clamp(current.zoom * factor, MIN_ZOOM, 1.6)
-        const ratio = zoom / current.zoom
-        return {
-          zoom,
-          x: cx - (cx - current.x) * ratio,
-          y: cy - (cy - current.y) * ratio,
-          auto: false,
-        }
-      })
-    }
     function onWheel(event: WheelEvent): void {
       event.preventDefault()
-      const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element!.clientHeight : 1
-      const deltaX = event.deltaX * factor
-      const deltaY = event.deltaY * factor
+      const deltaX = normalizeWheelDelta(event.deltaX, event.deltaMode, element!.clientWidth)
+      const deltaY = normalizeWheelDelta(event.deltaY, event.deltaMode, element!.clientHeight)
+      if (!deltaX && !deltaY) return
       if (event.ctrlKey || event.metaKey) {
+        const factor = zoomFactorForWheel(deltaY)
+        if (factor === 1) return
         const rect = element!.getBoundingClientRect()
-        zoomAt(deltaY < 0 ? 1.1 : 0.9, event.clientX - rect.left, event.clientY - rect.top)
+        const cx = event.clientX - rect.left
+        const cy = event.clientY - rect.top
+        setView((current) => zoomCanvasAt(current, factor, cx, cy, size, worldW, worldH))
         return
       }
-      setView((current) => ({
-        ...current,
-        x: current.x - deltaX,
-        y: current.y - deltaY,
-        auto: false,
-      }))
+      const horizontal = event.shiftKey && !deltaX
+      const panX = horizontal ? deltaY : deltaX
+      const panY = horizontal ? 0 : deltaY
+      setView((current) => panCanvasByWheel(current, panX, panY, size, worldW, worldH, PAD))
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [size.w, size.h, worldW, worldH])
 
   function fitView(): void {
     setOffsets({})
-    setView((current) => ({ ...current, auto: true }))
+    if (size.w && size.h) setView(fitCanvasView(size, worldW, worldH, PAD))
+    else setView((current) => ({ ...current, auto: true }))
   }
 
   function adjustZoom(factor: number): void {
-    setView((current) => {
-      const cx = size.w / 2
-      const cy = size.h / 2
-      const zoom = clamp(current.zoom * factor, MIN_ZOOM, 1.6)
-      const ratio = zoom / current.zoom
-      return {
-        zoom,
-        x: cx - (cx - current.x) * ratio,
-        y: cy - (cy - current.y) * ratio,
-        auto: false,
-      }
-    })
+    setView((current) => zoomCanvasByCenter(current, factor, size, worldW, worldH))
   }
 
   function onViewportPointerDown(event: PointerEvent): void {
@@ -278,12 +258,14 @@ export function FlowCanvas({
   function onViewportPointerMove(event: PointerEvent): void {
     const pan = panRef.current
     if (!pan || pan.pointerId !== event.pointerId) return
-    setView((current) => ({
-      ...current,
-      x: pan.vx + (event.clientX - pan.sx),
-      y: pan.vy + (event.clientY - pan.sy),
-      auto: false,
-    }))
+    setView((current) => panCanvasTo(
+      current,
+      pan.vx + (event.clientX - pan.sx),
+      pan.vy + (event.clientY - pan.sy),
+      size,
+      worldW,
+      worldH,
+    ))
   }
 
   function onViewportPointerUp(event: PointerEvent): void {
@@ -584,6 +566,10 @@ export function FlowCanvas({
     return null
   }
 
+  const offsetX = Math.round(view.x)
+  const offsetY = Math.round(view.y)
+  const isActualSize = Math.abs(view.zoom - 1) < 0.001
+
   return (
     <div
       ref={viewportRef}
@@ -597,9 +583,11 @@ export function FlowCanvas({
       <div
         class="pr-canvas-world"
         style={{
+          left: isActualSize ? `${offsetX}px` : '0px',
+          top: isActualSize ? `${offsetY}px` : '0px',
           width: `${worldW}px`,
           height: `${worldH}px`,
-          transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
+          transform: isActualSize ? 'none' : `translate(${offsetX}px, ${offsetY}px) scale(${view.zoom})`,
           visibility: size.w ? 'visible' : 'hidden',
         }}
       >
@@ -698,10 +686,10 @@ export function FlowCanvas({
             <b>断点暂停</b>
             <span>{pausedAt === 'beforeBuild' ? '打包执行前' : '发布执行前'}，确认后继续执行</span>
           </div>
-          <button class="pr-btn pr-btn-primary pr-btn-sm" type="button" onClick={onResume}>
+          <button class="wf-btn wf-btn-primary wf-btn-sm pr-btn pr-btn-primary pr-btn-sm" type="button" onClick={onResume}>
             继续执行
           </button>
-          <button class="pr-btn pr-btn-sm" type="button" onClick={onStopPaused}>
+          <button class="wf-btn wf-btn-sm pr-btn pr-btn-sm" type="button" onClick={onStopPaused}>
             停止
           </button>
         </div>

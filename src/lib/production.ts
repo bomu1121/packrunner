@@ -19,6 +19,9 @@ export const PRODUCTION_GATE_DIR = '/docker/site'
 export const PRODUCTION_GATE_JSON_PATH = `${PRODUCTION_GATE_DIR}/release-gate.json`
 export const PRODUCTION_GATE_ENABLED_PATH = `${PRODUCTION_GATE_DIR}/enabled`
 
+export const PRODUCTION_STAGES = ['gate', 'build', 'artifact', 'target', 'release', 'confirm'] as const
+export type ProductionStageId = (typeof PRODUCTION_STAGES)[number]
+
 export const EMPTY_GATE_FIELDS: ProductionGateFields = {
   documentTitle: '',
   title: '',
@@ -27,6 +30,23 @@ export const EMPTY_GATE_FIELDS: ProductionGateFields = {
   startTime: '',
   endTime: '',
 }
+
+export interface ProductionGateFieldDef {
+  key: keyof ProductionGateFields
+  label: string
+  code: string
+  placeholder: string
+  multiline?: boolean
+}
+
+export const PRODUCTION_GATE_FIELD_DEFS: readonly ProductionGateFieldDef[] = [
+  { key: 'documentTitle', label: '页面标题', code: 'documentTitle', placeholder: '浏览器标签与页面标题' },
+  { key: 'title', label: '主标题', code: 'title', placeholder: '门禁页面主标题' },
+  { key: 'greeting', label: '问候语', code: 'greeting', placeholder: '例如：您好' },
+  { key: 'startTime', label: '开始时间', code: 'startTime', placeholder: '例如：2026-12-29 22:00' },
+  { key: 'endTime', label: '结束时间', code: 'endTime', placeholder: '例如：2026-12-29 23:00' },
+  { key: 'noticeText', label: '公告内容', code: 'noticeText', placeholder: '门禁页面公告文案', multiline: true },
+]
 
 const GATE_FIELD_PATHS: ReadonlyArray<readonly [keyof ProductionGateFields, readonly string[]]> = [
   ['documentTitle', ['page', 'documentTitle']],
@@ -77,6 +97,14 @@ export function productionPhaseLabel(phase: string): string {
     default:
       return phase || '未知阶段'
   }
+}
+
+export function productionPhaseTone(phase: string): string {
+  if (phase === 'completed') return 'is-ok'
+  if (phase === 'failed') return 'is-danger'
+  if (phase === 'deploying' || phase === 'gate-open' || phase === 'waiting-confirm') return 'is-active'
+  if (phase === 'cancelled' || phase === 'restored') return 'is-warn'
+  return ''
 }
 
 export function productionStepLabel(status: string): string {

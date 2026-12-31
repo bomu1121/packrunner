@@ -45,7 +45,7 @@ export function RecordsDrawer({
             <b>运行记录</b>
             <span>{projectName || '当前项目'} · 打包 {buildHistory.length} 次 · 部署 {deployHistory.length} 次</span>
           </div>
-          <button class="pr-icon-btn" type="button" aria-label="关闭记录" title="关闭记录" onClick={onClose}>
+          <button class="wf-icon-btn pr-icon-btn" type="button" aria-label="关闭记录" title="关闭记录" onClick={onClose}>
             <IconClose />
           </button>
         </header>
@@ -74,7 +74,7 @@ export function RecordsDrawer({
                       <small>{formatClock(item.at)}</small>
                     </div>
                     <button
-                      class="pr-icon-btn"
+                      class="wf-icon-btn pr-icon-btn"
                       type="button"
                       aria-label="复制 ZIP 路径"
                       title="复制 ZIP 路径"

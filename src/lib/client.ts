@@ -405,6 +405,10 @@ export async function markPainted(): Promise<void> {
   if (embedded) pane.markPainted()
 }
 
+export async function markHydrated(): Promise<void> {
+  if (embedded) pane.markHydrated()
+}
+
 export function onTheme(handler: Parameters<typeof pane.onTheme>[0]): () => void {
   return pane.onTheme(handler)
 }
